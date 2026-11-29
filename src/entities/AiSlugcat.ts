@@ -1,6 +1,7 @@
 // Autonomous AI-Controlled Slugcat (Виживший / Монах) — Exclusive to Safari Mode
 // Uses graph navigation, pole climbing, weapon pickup/throwing, foraging, pipe travel & possession controls.
-import { findNextGraphWaypoint, NavWaypoint } from '../world/navGraph';
+import { findNextGraphWaypoint, doesSegmentCrossAnyWall, NavWaypoint } from '../world/navGraph';
+import { findNextRoomTowardShelter } from '../world/locations';
 import { SlugcatCharacterId, SLUGCAT_CHARACTERS, ItemType, roundToOneDecimal } from '../types';
 import type { PinkLizard } from './PinkLizard';
 
@@ -40,6 +41,10 @@ export interface AiSlugcatItemLike {
   heldBy?: string;
   isStuck: boolean;
   stuckTarget?: string;
+  stuckLizardId?: string;
+  stuckOffsetX?: number;
+  stuckOffsetY?: number;
+  stuckAngle?: number;
   isAirborne: boolean;
   thrownBy?: string;
   sleeping?: boolean;
@@ -120,8 +125,15 @@ export class AiSlugcat {
   private eatProgress: number = 0;
   public isEating: boolean = false;
   private stuckTimer: number = 0;
+  private poleStallTimer: number = 0;
+  private poleDismountCooldown: number = 0;
+  private lastPoleX: number | null = null;
+  private jumpCooldown: number = 0;
   private lastX: number = 0;
   private lastY: number = 0;
+  private pendingAimPos: { x: number; y: number } | null = null;
+  private wantsShelterNow: boolean = false;
+  private shouldSleepNow: boolean = false;
 
   // Input edge tracking for possession
   private prevJump: boolean = false;
@@ -166,6 +178,11 @@ export class AiSlugcat {
     this.vy = 0;
     this.isClimbing = false;
     this.isGrounded = false;
+    this.activeWaypoint = null;
+    this.patrolPipeId = null;
+    this.patrolTimer = 0;
+    this.stuckTimer = 0;
+    this.poleStallTimer = 0;
     this.head = { x: posX + 12, y: posY + 6, vx: 0, vy: 0 };
     this.chest = { x: posX + 12, y: posY + 18, vx: 0, vy: 0 };
     this.hips = { x: posX + 12, y: posY + 30, vx: 0, vy: 0 };
@@ -240,12 +257,18 @@ export class AiSlugcat {
     itemsInRoom: AiSlugcatItemLike[],
     callbacks: {
       onChangedRoom: (targetRoomId: string, spawnX?: number, spawnY?: number) => void;
-      onThrowItem: (ai: AiSlugcat, item: AiSlugcatItemLike, dirSign: number) => void;
+      onThrowItem: (ai: AiSlugcat, item: AiSlugcatItemLike, dirSign: number, aimPos?: { x: number; y: number }) => void;
       onConsumeItem: (ai: AiSlugcat, item: AiSlugcatItemLike) => void;
       onSoundPickup?: () => void;
       onSoundJump?: () => void;
     },
-    possessedControls?: AiSlugcatPossessedControls | null
+    possessedControls?: AiSlugcatPossessedControls | null,
+    cycleContext?: {
+      isShelterRoom?: boolean;
+      isLizardDenRoom?: boolean;
+      cycleRemainingSeconds?: number;
+      isRaining?: boolean;
+    }
   ) {
     this.isPossessed = !!possessedControls;
     const worldW = env.width || 1000;
@@ -256,6 +279,12 @@ export class AiSlugcat {
     }
     if (this.throwCooldown > 0) {
       this.throwCooldown = Math.max(0, this.throwCooldown - delta);
+    }
+    if (this.poleDismountCooldown > 0) {
+      this.poleDismountCooldown = Math.max(0, this.poleDismountCooldown - delta);
+    }
+    if (this.jumpCooldown > 0) {
+      this.jumpCooldown = Math.max(0, this.jumpCooldown - delta);
     }
 
     // Stun countdown
@@ -311,6 +340,28 @@ export class AiSlugcat {
       return;
     }
 
+    // Wake up if possessed by player in Safari mode
+    if (
+      this.state === 'sleeping' &&
+      possessedControls &&
+      (possessedControls.left || possessedControls.right || possessedControls.up || possessedControls.jump)
+    ) {
+      this.state = 'normal';
+      this.crouching = false;
+    }
+
+    // Sleeping inside shelter
+    if (this.state === 'sleeping') {
+      this.isClimbing = false;
+      this.crouching = true;
+      this.isEating = false;
+      this.eatProgress = 0;
+      this.vx *= 0.6;
+      this.applyGravityAndPlatforms(env.platforms, worldW, worldH, false);
+      this.syncHeldItemPosition();
+      return;
+    }
+
     // Dead or Stunned ragdoll physics
     if (this.state !== 'normal') {
       this.isClimbing = false;
@@ -351,8 +402,11 @@ export class AiSlugcat {
       this.prevGrab = false;
       this.prevThrow = false;
       this.prevEat = false;
+      this.pendingAimPos = null;
+      this.wantsShelterNow = false;
+      this.shouldSleepNow = false;
 
-      const decision = this.computeAiInputs(delta, env, lizardsInRoom, itemsInRoom);
+      const decision = this.computeAiInputs(delta, env, lizardsInRoom, itemsInRoom, cycleContext);
       wantLeft = decision.left;
       wantRight = decision.right;
       wantUp = decision.up;
@@ -361,7 +415,28 @@ export class AiSlugcat {
       wantGrab = decision.grab;
       wantThrow = decision.throwItem;
       wantEat = decision.eat;
+
+      if (this.shouldSleepNow && !possessedControls) {
+        this.state = 'sleeping';
+        this.crouching = true;
+        this.isClimbing = false;
+        this.isEating = false;
+        this.eatProgress = 0;
+        this.vx = 0;
+        this.applyGravityAndPlatforms(env.platforms, worldW, worldH, false);
+        this.syncHeldItemPosition();
+        return;
+      }
     }
+
+    const canPullStuckItem = (it: AiSlugcatItemLike): boolean => {
+      if (!it.isStuck || !it.stuckTarget) return true;
+      if (it.stuckTarget !== 'lizard') return false;
+      const stuckLiz =
+        (it.stuckLizardId ? lizardsInRoom.find(l => l.id === it.stuckLizardId) : undefined) ||
+        lizardsInRoom.find(l => Math.hypot(l.x + l.width / 2 - it.x, l.y + l.height / 2 - it.y) < 60);
+      return !!stuckLiz && (stuckLiz.state === 'stunned' || stuckLiz.state === 'dead');
+    };
 
     // Handle Grab / Drop item
     if (wantGrab) {
@@ -372,9 +447,9 @@ export class AiSlugcat {
         const cx = this.x + this.width / 2;
         const cy = this.y + this.height / 2;
         let closest: AiSlugcatItemLike | null = null;
-        let bestDist = 42;
+        let bestDist = 48;
         for (const it of itemsInRoom) {
-          if (it.isHeld || (it.isStuck && it.stuckTarget)) continue;
+          if (it.isHeld || !canPullStuckItem(it)) continue;
           const d = Math.hypot(cx - it.x, cy - it.y);
           if (d < bestDist) {
             bestDist = d;
@@ -386,6 +461,10 @@ export class AiSlugcat {
           closest.heldBy = this.id;
           closest.isStuck = false;
           closest.stuckTarget = undefined;
+          closest.stuckLizardId = undefined;
+          closest.stuckOffsetX = undefined;
+          closest.stuckOffsetY = undefined;
+          closest.stuckAngle = undefined;
           closest.isAirborne = false;
           closest.sleeping = false;
           if (closest.type === 'batfly') closest.flyAlive = false;
@@ -402,8 +481,10 @@ export class AiSlugcat {
       this.heldItem = null;
       this.isEating = false;
       this.eatProgress = 0;
-      this.throwCooldown = 0.65;
-      callbacks.onThrowItem(this, thrown, this.facingRight ? 1 : -1);
+      this.throwCooldown = 0.55;
+      const aimToUse = this.pendingAimPos ?? undefined;
+      this.pendingAimPos = null;
+      callbacks.onThrowItem(this, thrown, this.facingRight ? 1 : -1, aimToUse);
     }
 
     // Handle Eat edible item
@@ -435,18 +516,21 @@ export class AiSlugcat {
       }
     }
 
-    // Check pipe entry (either intentional AI pipe target OR possessed pressing up/down at pipe)
+    // Check pipe entry (either intentional AI pipe target / navGraph pipe waypoint OR possessed walking into/pressing up/down at pipe)
     const cx = this.x + this.width / 2;
     const cy = this.y + this.height / 2;
     if (this.pipeCooldown <= 0 && env.transitPipes.length > 0) {
-      const wantsPipe = possessedControls ? (wantUp || wantDown) : !!this.patrolPipeId;
-      if (wantsPipe) {
+      const plannedPipeId = !possessedControls ? (this.activeWaypoint?.pipeId ?? this.patrolPipeId) : null;
+      const entryRadius = possessedControls ? 32 : 42;
+      if (possessedControls || plannedPipeId) {
         for (const pipe of env.transitPipes) {
-          if (pipe.isShelterPipe || pipe.isDenPipe) continue;
-          if (!possessedControls && this.patrolPipeId && pipe.id !== this.patrolPipeId) continue;
+          if (pipe.isDenPipe) continue;
+          if (!possessedControls && pipe.isShelterPipe && !this.wantsShelterNow) continue;
+          if (possessedControls && pipe.isShelterPipe && !(wantUp || wantDown)) continue;
+          if (!possessedControls && plannedPipeId && pipe.id !== plannedPipeId) continue;
           const dStart = Math.hypot(cx - pipe.startX, cy - pipe.startY);
           const dEnd = Math.hypot(cx - pipe.endX, cy - pipe.endY);
-          if (dStart < 34) {
+          if (dStart < entryRadius) {
             this.pipeTransit = {
               fromX: pipe.startX,
               fromY: pipe.startY,
@@ -460,10 +544,13 @@ export class AiSlugcat {
               targetSpawnY: pipe.targetSpawnY,
             };
             this.patrolPipeId = null;
+            this.activeWaypoint = null;
+            this.isClimbing = false;
+            this.poleStallTimer = 0;
             this.vx = 0;
             this.vy = 0;
             return;
-          } else if (dEnd < 34 && !pipe.targetLocationId) {
+          } else if (dEnd < entryRadius && !pipe.targetLocationId) {
             this.pipeTransit = {
               fromX: pipe.endX,
               fromY: pipe.endY,
@@ -473,6 +560,9 @@ export class AiSlugcat {
               duration: 1.05,
             };
             this.patrolPipeId = null;
+            this.activeWaypoint = null;
+            this.isClimbing = false;
+            this.poleStallTimer = 0;
             this.vx = 0;
             this.vy = 0;
             return;
@@ -484,15 +574,30 @@ export class AiSlugcat {
     // Pole Climbing
     let touchingPole: PoleInput | null = null;
     for (const p of env.poles) {
-      if (Math.abs(cx - p.x) < 22 && this.y + this.height >= p.yMin - 14 && this.y <= p.yMax + 14) {
+      if (
+        !possessedControls &&
+        this.poleDismountCooldown > 0 &&
+        this.lastPoleX !== null &&
+        Math.abs(p.x - this.lastPoleX) < 14
+      ) {
+        continue;
+      }
+      const grabDist = possessedControls ? 22 : 26;
+      const topReach = possessedControls ? 14 : 26;
+      if (
+        Math.abs(cx - p.x) < grabDist &&
+        this.y + this.height >= p.yMin - topReach &&
+        this.y <= p.yMax + 14
+      ) {
         touchingPole = p;
         break;
       }
     }
+
     if (touchingPole && (wantUp || wantDown)) {
       if (!this.isClimbing) {
         this.isClimbing = true;
-        this.x = touchingPole.x - this.width / 2;
+        this.x = this.computeSafePoleX(touchingPole.x, env.platforms);
         this.vx = 0;
         this.vy = 0;
       }
@@ -501,30 +606,68 @@ export class AiSlugcat {
     }
 
     if (this.isClimbing && touchingPole) {
-      this.x += ((touchingPole.x - this.width / 2) - this.x) * 0.35;
+      const targetPoleX = this.computeSafePoleX(touchingPole.x, env.platforms);
+      this.x += (targetPoleX - this.x) * 0.35;
+
+      // AI Slugcat can climb high enough that its FEET clear platforms placed at pole.yMin
+      const maxTopY = possessedControls
+        ? touchingPole.yMin
+        : Math.max(12, touchingPole.yMin - (this.height - 6));
+
       if (wantUp) {
-        this.y -= 4.3;
-        if (this.y < touchingPole.yMin) this.y = touchingPole.yMin;
+        this.y -= 4.5;
+        // Stop cleanly if hitting a solid overhead block/ceiling
+        for (const plat of env.platforms) {
+          const isSolid = plat.type === 'wall' || plat.type === 'shelter' || plat.h >= 45;
+          if (!isSolid) continue;
+          if (this.x + this.width > plat.x + 2 && this.x < plat.x + plat.w - 2) {
+            if (this.y < plat.y + plat.h && this.y + this.height > plat.y + plat.h - 4) {
+              this.y = plat.y + plat.h;
+            }
+          }
+        }
+        if (this.y < maxTopY) this.y = maxTopY;
       } else if (wantDown) {
-        this.y += 4.3;
+        this.y += 4.5;
         if (this.y > touchingPole.yMax - this.height) {
           this.y = touchingPole.yMax - this.height;
           this.isClimbing = false;
+          if (!possessedControls) {
+            this.poleDismountCooldown = 0.35;
+            this.lastPoleX = touchingPole.x;
+          }
         }
       }
+
       if (wantLeft && !wantUp && !wantDown) {
         this.isClimbing = false;
-        this.vx = -3.2;
+        this.vx = -4.2;
+        this.vy = possessedControls ? 0 : -1.2;
         this.facingRight = false;
+        if (!possessedControls) {
+          this.poleDismountCooldown = 0.42;
+          this.lastPoleX = touchingPole.x;
+        }
       } else if (wantRight && !wantUp && !wantDown) {
         this.isClimbing = false;
-        this.vx = 3.2;
+        this.vx = 4.2;
+        this.vy = possessedControls ? 0 : -1.2;
         this.facingRight = true;
+        if (!possessedControls) {
+          this.poleDismountCooldown = 0.42;
+          this.lastPoleX = touchingPole.x;
+        }
       }
+
       if (wantJump) {
         this.isClimbing = false;
         this.vy = -8.4;
-        this.vx = wantLeft ? -5.8 : wantRight ? 5.8 : (this.facingRight ? 3.5 : -3.5);
+        this.vx = wantLeft ? -5.8 : wantRight ? 5.8 : (this.facingRight ? 4.4 : -4.4);
+        this.jumpCooldown = 0.3;
+        if (!possessedControls) {
+          this.poleDismountCooldown = 0.45;
+          this.lastPoleX = touchingPole.x;
+        }
         callbacks.onSoundJump?.();
       }
     } else {
@@ -551,10 +694,11 @@ export class AiSlugcat {
       if (this.vx > maxSpeed) this.vx = maxSpeed;
       if (this.vx < -maxSpeed) this.vx = -maxSpeed;
 
-      if (wantJump && this.isGrounded) {
+      if (wantJump && this.isGrounded && this.jumpCooldown <= 0) {
         this.vy = -8.4;
         this.isGrounded = false;
         this.crouching = false;
+        this.jumpCooldown = 0.25;
         callbacks.onSoundJump?.();
       }
 
@@ -580,12 +724,32 @@ export class AiSlugcat {
     it.heldBy = undefined;
     it.isStuck = false;
     it.stuckTarget = undefined;
+    it.stuckLizardId = undefined;
+    it.stuckOffsetX = undefined;
+    it.stuckOffsetY = undefined;
+    it.stuckAngle = undefined;
     it.isAirborne = false;
     it.sleeping = false;
     it.vx = this.vx * 0.4 + (this.facingRight ? 1.4 : -1.4);
     it.vy = -1.8;
     if (it.type === 'batfly') it.flyAlive = false;
     this.heldItem = null;
+  }
+
+  private computeSafePoleX(poleX: number, platforms: PlatformInput[]): number {
+    let desiredX = poleX - this.width / 2;
+    for (const plat of platforms) {
+      const isSolid = plat.type === 'wall' || plat.type === 'shelter' || plat.h >= 45;
+      if (!isSolid) continue;
+      if (this.y + this.height > plat.y + 6 && this.y < plat.y + plat.h - 6) {
+        if (desiredX + this.width > plat.x && desiredX < plat.x + plat.w) {
+          const distL = Math.abs(poleX - plat.x);
+          const distR = Math.abs(poleX - (plat.x + plat.w));
+          desiredX = distL <= distR ? plat.x - this.width - 1 : plat.x + plat.w + 1;
+        }
+      }
+    }
+    return desiredX;
   }
 
   private syncHeldItemPosition() {
@@ -665,15 +829,40 @@ export class AiSlugcat {
       transitPipes: PipeInput[];
     },
     lizardsInRoom: PinkLizard[],
-    itemsInRoom: AiSlugcatItemLike[]
+    itemsInRoom: AiSlugcatItemLike[],
+    cycleContext?: {
+      isShelterRoom?: boolean;
+      isLizardDenRoom?: boolean;
+      cycleRemainingSeconds?: number;
+      isRaining?: boolean;
+    }
   ) {
     const cx = this.x + this.width / 2;
     const cy = this.y + this.height / 2;
+    const feetY = this.y + this.height;
     let targetX = this.patrolTargetX;
     let targetY = this.patrolTargetY;
     let grab = false;
     let throwItem = false;
-    let eat = false;
+    let forceVaultJump = false;
+
+    const wallBlockers = env.platforms
+      .filter(p => p.type === 'wall' || p.type === 'shelter' || p.h >= 45)
+      .map(p => ({
+        x: p.x + 2,
+        y: p.y + 2,
+        w: Math.max(2, p.w - 4),
+        h: Math.max(2, p.h - 4),
+      }));
+
+    const cfg = SLUGCAT_CHARACTERS[this.characterId] || SLUGCAT_CHARACTERS.survivor;
+    const requiredFood = cfg.requiredFood;
+    const cycleLeft = cycleContext?.cycleRemainingSeconds ?? 999;
+    const isRaining = !!cycleContext?.isRaining;
+    const isFull = this.foodCount >= requiredFood;
+    const urgentShelter = isRaining || cycleLeft <= 50;
+    const wantsShelter = isFull || urgentShelter;
+    this.wantsShelterNow = wantsShelter;
 
     const livingLizards = lizardsInRoom
       .filter(l => l.state !== 'dead' && !l.pipeTransit)
@@ -685,103 +874,338 @@ export class AiSlugcat {
 
     const nearestLiz = livingLizards[0];
     const hasWeapon =
-      this.heldItem &&
+      !!this.heldItem &&
       (this.heldItem.type === 'spear' ||
         this.heldItem.type === 'explosive_spear' ||
         this.heldItem.type === 'rock' ||
         this.heldItem.type === 'cherrybomb');
     const hasEdible =
-      this.heldItem && (this.heldItem.type === 'berry' || this.heldItem.type === 'batfly');
+      !!this.heldItem && (this.heldItem.type === 'berry' || this.heldItem.type === 'batfly');
 
-    // Priority 1: Combat or Flee when lizard is near
-    if (nearestLiz && nearestLiz.dist < 380) {
-      const lCx = nearestLiz.liz.x + nearestLiz.liz.width / 2;
-      const lCy = nearestLiz.liz.y + nearestLiz.liz.height / 2;
+    const isStuckInExtractableLizard = (it: AiSlugcatItemLike): PinkLizard | undefined => {
+      if (!it.isStuck || it.stuckTarget !== 'lizard') return undefined;
+      const liz =
+        (it.stuckLizardId ? lizardsInRoom.find(l => l.id === it.stuckLizardId) : undefined) ||
+        lizardsInRoom.find(l => Math.hypot(l.x + l.width / 2 - it.x, l.y + l.height / 2 - it.y) < 60);
+      if (liz && (liz.state === 'stunned' || liz.state === 'dead')) return liz;
+      return undefined;
+    };
+
+    const isWeaponGrabbable = (it: AiSlugcatItemLike): boolean => {
+      if (it.isHeld) return false;
+      if (it.isStuck && it.stuckTarget && !isStuckInExtractableLizard(it)) return false;
+      return (
+        it.type === 'spear' ||
+        it.type === 'explosive_spear' ||
+        it.type === 'rock' ||
+        it.type === 'cherrybomb'
+      );
+    };
+
+    const isEdibleGrabbable = (it: AiSlugcatItemLike): boolean =>
+      !it.isHeld &&
+      !(it.isStuck && it.stuckTarget) &&
+      (it.type === 'berry' || (it.type === 'batfly' && (it.flyAlive === false || (it.flyStunTimer ?? 0) > 0)));
+
+    const measureClearance = (dirSign: number): number => {
+      let limit = dirSign < 0 ? cx - 45 : env.width - 45 - cx;
+      for (const wb of wallBlockers) {
+        if (this.y + this.height > wb.y + 8 && this.y < wb.y + wb.h - 8) {
+          if (dirSign < 0 && wb.x + wb.w <= cx + 4) {
+            limit = Math.min(limit, cx - (wb.x + wb.w));
+          } else if (dirSign > 0 && wb.x >= cx - 4) {
+            limit = Math.min(limit, wb.x - cx);
+          }
+        }
+      }
+      return Math.max(0, limit);
+    };
+
+    // Continue eating smoothly without movement keys cancelling it
+    if (this.isEating && hasEdible && (!nearestLiz || nearestLiz.dist > 280)) {
+      return { left: false, right: false, up: false, down: false, jump: false, grab: false, throwItem: false, eat: true };
+    }
+
+    // Priority 0: Eat held berry/batfly immediately when grounded, safe, and still below maxFood
+    if (
+      hasEdible &&
+      this.foodCount < this.maxFood &&
+      this.isGrounded &&
+      !this.isClimbing &&
+      (!nearestLiz || nearestLiz.dist > 310)
+    ) {
+      return { left: false, right: false, up: false, down: false, jump: false, grab: false, throwItem: false, eat: true };
+    }
+
+    // Priority 1: Combat, Finishing Stunned Lizards (with spear pulling!), or Corner-Safe Retreat
+    if (nearestLiz && nearestLiz.dist < 420) {
+      const liz = nearestLiz.liz;
+      const lCx = liz.x + liz.width / 2;
+      const lCy = liz.y + liz.height / 2;
+      const isLizStunned = liz.state === 'stunned';
+      const isSpearHeld = this.heldItem?.type === 'spear' || this.heldItem?.type === 'explosive_spear';
+      const maxThrowYDiff = isSpearHeld ? 68 : 90;
+      const hasClearShot = !doesSegmentCrossAnyWall(cx, cy, lCx, lCy, wallBlockers);
 
       if (hasWeapon) {
-        // Aim & throw if clear horizontal shot
-        if (Math.abs(lCy - cy) < 52 && nearestLiz.dist < 360 && this.throwCooldown <= 0) {
-          this.facingRight = lCx >= cx;
+        // Predictive lead on lizard velocity + accurate center aim
+        const leadFrames = Math.min(10, nearestLiz.dist / 26);
+        const aimX = lCx + (liz.vx ?? 0) * leadFrames;
+        const aimY = lCy - 2;
+
+        if (
+          hasClearShot &&
+          Math.abs(lCy - cy) < maxThrowYDiff &&
+          nearestLiz.dist < 385 &&
+          nearestLiz.dist > 34 &&
+          this.throwCooldown <= 0
+        ) {
+          this.facingRight = aimX >= cx;
+          this.pendingAimPos = { x: aimX, y: aimY };
           throwItem = true;
         }
-        // Keep safe distance (~140px) while lining up shot
-        if (nearestLiz.dist < 130) {
-          targetX = cx < lCx ? Math.max(60, cx - 220) : Math.min(env.width - 60, cx + 220);
-          targetY = cy;
+
+        if (isLizStunned) {
+          // Stunned lizard: move into clean firing lane (~115-190px away, same Y) and finish it!
+          if (nearestLiz.dist < 95) {
+            const awayDir = cx < lCx ? -1 : 1;
+            const clearBehind = measureClearance(awayDir);
+            if (clearBehind >= 95) {
+              targetX = cx + awayDir * 150;
+              targetY = lCy;
+            } else {
+              targetX = Math.max(70, Math.min(env.width - 70, lCx - awayDir * 160));
+              targetY = lCy;
+            }
+          } else {
+            const idealDir = cx < lCx ? -1 : 1;
+            targetX = Math.max(70, Math.min(env.width - 70, lCx + idealDir * 145));
+            targetY = lCy;
+          }
+        } else if (nearestLiz.dist < 155) {
+          // Awake lizard close: back away if room exists, else climb pole or vault OVER it (never freeze in corner!)
+          const awayDir = cx < lCx ? -1 : 1;
+          const clearBehind = measureClearance(awayDir);
+          const climbPole = env.poles.find(
+            p => Math.abs(p.x - cx) < 130 && p.yMin < cy - 55 && p.yMax >= feetY - 25
+          );
+          if (clearBehind >= 120) {
+            targetX = cx + awayDir * 220;
+            targetY = cy;
+          } else if (climbPole) {
+            targetX = climbPole.x;
+            targetY = Math.max(climbPole.yMin + 24, cy - 150);
+          } else {
+            // Cornered: vault over the lizard toward open space!
+            targetX = Math.max(80, Math.min(env.width - 80, lCx - awayDir * 250));
+            targetY = Math.max(70, cy - 110);
+            if (nearestLiz.dist < 135 && this.isGrounded && this.jumpCooldown <= 0) {
+              forceVaultJump = true;
+            }
+          }
         } else {
+          // Move into clear line-of-sight / elevation of the lizard
           targetX = lCx;
           targetY = lCy;
         }
       } else {
-        // Unarmed: look for a nearby weapon or flee through pipe/across room
-        const nearbyWeapon = itemsInRoom
-          .filter(
-            it =>
-              !it.isHeld &&
-              !(it.isStuck && it.stuckTarget) &&
-              (it.type === 'spear' || it.type === 'explosive_spear' || it.type === 'rock' || it.type === 'cherrybomb')
-          )
+        // Unarmed near lizard!
+        // 1) Priority: Spear stuck in the stunned (or dead) lizard -> rush in, pull it out, throw again!
+        const stuckOnStunned = itemsInRoom
+          .filter(it => !it.isHeld && (it.type === 'spear' || it.type === 'explosive_spear'))
+          .map(it => ({ it, stuckLiz: isStuckInExtractableLizard(it), d: Math.hypot(cx - it.x, cy - it.y) }))
+          .filter(x => !!x.stuckLiz && x.d < 420)
+          .sort((a, b) => a.d - b.d)[0];
+
+        // 2) Any loose safe weapon nearby (if lizard is stunned, allow grabbing weapons even right next to it!)
+        const looseWeapon = itemsInRoom
+          .filter(it => {
+            if (!isWeaponGrabbable(it)) return false;
+            if (isLizStunned) return true;
+            const dFromLiz = Math.hypot(it.x - lCx, it.y - lCy);
+            const dFromMe = Math.hypot(it.x - cx, it.y - cy);
+            return dFromLiz > 85 || nearestLiz.dist > 140 || dFromMe < dFromLiz * 0.78;
+          })
           .map(it => ({ it, d: Math.hypot(cx - it.x, cy - it.y) }))
           .sort((a, b) => a.d - b.d)[0];
 
-        if (nearbyWeapon && nearbyWeapon.d < 240 && nearestLiz.dist > 95) {
-          targetX = nearbyWeapon.it.x;
-          targetY = nearbyWeapon.it.y;
-          if (nearbyWeapon.d < 34) grab = true;
+        if (stuckOnStunned) {
+          targetX = stuckOnStunned.it.x;
+          targetY = stuckOnStunned.it.y;
+          if (stuckOnStunned.d < 48) grab = true;
+        } else if (looseWeapon && looseWeapon.d < (isLizStunned ? 380 : 280) && (isLizStunned || nearestLiz.dist > 78)) {
+          targetX = looseWeapon.it.x;
+          targetY = looseWeapon.it.y;
+          if (looseWeapon.d < 44) grab = true;
+        } else if (isLizStunned) {
+          // Stunned lizard nearby and zero weapons around: give a small safety buffer and resume lifecycle
+          const awayDir = cx < lCx ? -1 : 1;
+          targetX = measureClearance(awayDir) >= 100 ? cx + awayDir * 140 : lCx - awayDir * 160;
+          targetY = cy;
         } else {
-          // Flee away from lizard or to an inter-room pipe
-          const escapePipes = env.transitPipes.filter(p => !!p.targetLocationId && !p.isShelterPipe && !p.isDenPipe);
-          const awayFromLiz = escapePipes.find(p => Math.sign(p.startX - cx) !== Math.sign(lCx - cx));
-          if (awayFromLiz && this.pipeCooldown <= 0 && nearestLiz.dist < 220) {
-            targetX = awayFromLiz.startX;
-            targetY = awayFromLiz.startY;
-            this.patrolPipeId = awayFromLiz.id;
+          // Flee from awake lizard! Prefer escape pipe, sprint clear, climb pole, or vault over lizard if cornered
+          const escapeCandidates: Array<{ id: string; x: number; y: number; dist: number; lizDist: number }> = [];
+          for (const p of env.transitPipes) {
+            if (p.isDenPipe) continue;
+            if (p.isShelterPipe && !wantsShelter) continue;
+            escapeCandidates.push({
+              id: p.id,
+              x: p.startX,
+              y: p.startY,
+              dist: Math.hypot(cx - p.startX, cy - p.startY),
+              lizDist: Math.hypot(lCx - p.startX, lCy - p.startY),
+            });
+            if (!p.targetLocationId) {
+              escapeCandidates.push({
+                id: p.id,
+                x: p.endX,
+                y: p.endY,
+                dist: Math.hypot(cx - p.endX, cy - p.endY),
+                lizDist: Math.hypot(lCx - p.endX, lCy - p.endY),
+              });
+            }
+          }
+          const bestEscape = escapeCandidates
+            .filter(c => c.lizDist > 75 && (c.dist < c.lizDist || Math.sign(c.x - cx) !== Math.sign(lCx - cx)))
+            .sort((a, b) => a.dist - b.dist)[0];
+
+          if (bestEscape && this.pipeCooldown <= 0 && nearestLiz.dist < 320 && bestEscape.dist < 360) {
+            targetX = bestEscape.x;
+            targetY = bestEscape.y;
+            this.patrolPipeId = bestEscape.id;
+            this.patrolTargetX = bestEscape.x;
+            this.patrolTargetY = bestEscape.y;
+            this.patrolTimer = Math.max(this.patrolTimer, 8.0);
           } else {
-            targetX = cx < lCx ? Math.max(60, cx - 260) : Math.min(env.width - 60, cx + 260);
-            targetY = Math.max(80, cy - 110);
+            const awayDir = cx < lCx ? -1 : 1;
+            const clearBehind = measureClearance(awayDir);
+            const climbPole = env.poles.find(
+              p => Math.abs(p.x - cx) < 160 && p.yMin < cy - 60 && p.yMax >= feetY - 25
+            );
+            if (clearBehind >= 135) {
+              targetX = cx + awayDir * 280;
+              targetY = Math.max(70, cy - 30);
+            } else if (climbPole) {
+              targetX = climbPole.x;
+              targetY = Math.max(climbPole.yMin + 24, cy - 170);
+            } else {
+              targetX = Math.max(80, Math.min(env.width - 80, lCx - awayDir * 270));
+              targetY = Math.max(70, cy - 120);
+              if (nearestLiz.dist < 145 && this.isGrounded && this.jumpCooldown <= 0) {
+                forceVaultJump = true;
+              }
+            }
           }
         }
       }
-    } else if (hasEdible && this.foodCount < this.maxFood) {
-      // Eat held berry/batfly when safe
-      eat = true;
-      targetX = cx;
-      targetY = cy;
-    } else {
-      // Forage / Loot weapon or berry, or wander across room & pipes
-      if (!this.heldItem) {
-        const wantedItem = itemsInRoom
-          .filter(
-            it =>
-              !it.isHeld &&
-              !(it.isStuck && it.stuckTarget) &&
-              (it.type === 'spear' ||
-                it.type === 'explosive_spear' ||
-                it.type === 'rock' ||
-                it.type === 'cherrybomb' ||
-                (this.foodCount < this.maxFood && (it.type === 'berry' || (it.type === 'batfly' && (it.flyAlive === false || (it.flyStunTimer ?? 0) > 0)))))
-          )
+    } else if (cycleContext?.isShelterRoom) {
+      // Inside a Shelter Room!
+      if (wantsShelter) {
+        // Fed or urgent rain/low time: settle down and sleep in shelter!
+        const bedX = 290;
+        const bedY = 320;
+        targetX = bedX;
+        targetY = bedY;
+        this.patrolPipeId = null;
+        if (Math.abs(cx - bedX) < 55 && Math.abs(cy - bedY) < 60 && this.isGrounded && !this.isClimbing) {
+          this.shouldSleepNow = true;
+          return { left: false, right: false, up: false, down: false, jump: false, grab: false, throwItem: false, eat: false };
+        }
+      } else {
+        // Hungry at start of cycle: eat any berry in shelter if close, otherwise immediately crawl out into Outskirts!
+        const shelterFood = itemsInRoom
+          .filter(isEdibleGrabbable)
           .map(it => ({ it, d: Math.hypot(cx - it.x, cy - it.y) }))
           .sort((a, b) => a.d - b.d)[0];
 
-        if (wantedItem && wantedItem.d < 260) {
-          targetX = wantedItem.it.x;
-          targetY = wantedItem.it.y;
-          if (wantedItem.d < 34) grab = true;
+        if (shelterFood && shelterFood.d < 170) {
+          targetX = shelterFood.it.x;
+          targetY = shelterFood.it.y;
+          if (shelterFood.d < 44) grab = true;
+        } else {
+          const exitPipe = env.transitPipes.find(p => !p.isDenPipe);
+          if (exitPipe) {
+            targetX = exitPipe.startX;
+            targetY = exitPipe.startY;
+            this.patrolPipeId = exitPipe.id;
+            this.patrolTargetX = exitPipe.startX;
+            this.patrolTargetY = exitPipe.startY;
+            this.patrolTimer = 10.0;
+          }
         }
       }
+    } else if (wantsShelter) {
+      // Priority 2 (when fed or cycle ending/raining): Return room-by-room to nearest Shelter!
+      const shelterPipeInRoom = env.transitPipes.find(
+        p => (p.isShelterPipe || p.targetLocationId?.startsWith('shelter-')) && !p.isDenPipe
+      );
+      if (shelterPipeInRoom) {
+        targetX = shelterPipeInRoom.startX;
+        targetY = shelterPipeInRoom.startY;
+        this.patrolPipeId = shelterPipeInRoom.id;
+        this.patrolTargetX = shelterPipeInRoom.startX;
+        this.patrolTargetY = shelterPipeInRoom.startY;
+        this.patrolTimer = 14.0;
+      } else {
+        const nextRoomId = findNextRoomTowardShelter(env.roomId);
+        const routePipe = nextRoomId
+          ? env.transitPipes.find(p => p.targetLocationId === nextRoomId && !p.isDenPipe)
+          : undefined;
+        if (routePipe) {
+          targetX = routePipe.startX;
+          targetY = routePipe.startY;
+          this.patrolPipeId = routePipe.id;
+          this.patrolTargetX = routePipe.startX;
+          this.patrolTargetY = routePipe.startY;
+          this.patrolTimer = 14.0;
+        }
+      }
+    } else {
+      // Priority 3: Hungry & Safe -> Forage food across the whole room, pick up weapons, or travel to new rooms
+      const committedNearPipe =
+        !!this.patrolPipeId && Math.hypot(cx - this.patrolTargetX, cy - this.patrolTargetY) < 160;
 
-      if (!grab) {
+      const bestFood = itemsInRoom
+        .filter(isEdibleGrabbable)
+        .map(it => ({ it, d: Math.hypot(cx - it.x, cy - it.y) }))
+        .sort((a, b) => a.d - b.d)[0];
+
+      const bestWeapon = itemsInRoom
+        .filter(isWeaponGrabbable)
+        .map(it => ({ it, d: Math.hypot(cx - it.x, cy - it.y) }))
+        .sort((a, b) => a.d - b.d)[0];
+
+      if (!committedNearPipe && bestFood && (!this.heldItem || (hasWeapon && bestFood.d < 290))) {
+        // Seek berries/batflies across the room; if holding a weapon, walk close and swap for the food!
+        this.patrolPipeId = null;
+        targetX = bestFood.it.x;
+        targetY = bestFood.it.y;
+        if (bestFood.d < 46) grab = true;
+      } else if (!this.heldItem && !committedNearPipe && bestWeapon && bestWeapon.d < 280) {
+        this.patrolPipeId = null;
+        targetX = bestWeapon.it.x;
+        targetY = bestWeapon.it.y;
+        if (bestWeapon.d < 46) grab = true;
+      } else {
         this.patrolTimer -= delta;
-        if (this.patrolTimer <= 0 || Math.hypot(cx - this.patrolTargetX, cy - this.patrolTargetY) < 38) {
+        const reachedSpot = !this.patrolPipeId && Math.hypot(cx - this.patrolTargetX, cy - this.patrolTargetY) < 38;
+        const hasFoodLeft = !!bestFood;
+        const wantChangeRoom = !hasFoodLeft && this.pipeCooldown <= 0 && (this.patrolTimer <= 0 || reachedSpot || Math.random() < 0.015);
+
+        if (this.patrolTimer <= 0 || reachedSpot || wantChangeRoom) {
           this.patrolPipeId = null;
-          const interPipes = env.transitPipes.filter(p => !p.isShelterPipe && !p.isDenPipe && !!p.targetLocationId);
-          if (interPipes.length > 0 && this.pipeCooldown <= 0 && Math.random() < 0.35) {
-            const p = interPipes[Math.floor(Math.random() * interPipes.length)];
-            this.patrolTargetX = p.startX;
-            this.patrolTargetY = p.startY;
+          const interPipes = env.transitPipes.filter(p => !!p.targetLocationId && !p.isShelterPipe && !p.isDenPipe);
+          const allNavPipes = env.transitPipes.filter(p => !p.isShelterPipe && !p.isDenPipe);
+          const leaveRoomProb = !hasFoodLeft ? 0.85 : 0.35;
+
+          if (allNavPipes.length > 0 && this.pipeCooldown <= 0 && Math.random() < leaveRoomProb) {
+            const pool = (!hasFoodLeft && interPipes.length > 0) ? interPipes : allNavPipes;
+            const p = pool[Math.floor(Math.random() * pool.length)];
+            const useEndMouth = !p.targetLocationId && Math.random() < 0.5;
+            this.patrolTargetX = useEndMouth ? p.endX : p.startX;
+            this.patrolTargetY = useEndMouth ? p.endY : p.startY;
             this.patrolPipeId = p.id;
-            this.patrolTimer = 8.0;
+            this.patrolTimer = 14.0;
           } else {
             const plats = env.platforms.filter(p => p.type !== 'wall' && p.w >= 70 && p.y > 40);
             if (plats.length > 0) {
@@ -804,15 +1228,63 @@ export class AiSlugcat {
     // Resolve graph waypoint
     this.pathRecalcTimer -= delta;
     const directDist = Math.hypot(targetX - cx, targetY - cy);
-    if (directDist < 120 && Math.abs(targetY - cy) < 35 && !this.patrolPipeId) {
+    const currentPole = this.isClimbing
+      ? env.poles.find(
+          p =>
+            Math.abs(cx - p.x) < 28 &&
+            feetY >= p.yMin - 26 &&
+            this.y <= p.yMax + 14
+        ) ?? null
+      : null;
+
+    // Only advance past an upward pole waypoint once Slugcat's FEET have actually climbed high enough!
+    const waypointReached = (() => {
+      if (!this.activeWaypoint) return false;
+      const wp = this.activeWaypoint;
+      const distWp = Math.hypot(cx - wp.x, cy - wp.y);
+      if (wp.kind === 'pipe' && wp.pipeId && this.pipeCooldown <= 0) {
+        return false;
+      }
+      if (wp.kind === 'pole') {
+        if (Math.abs(cx - wp.x) > 20) return false;
+        const targetFloorY = wp.y + 16;
+        if (wp.y < cy - 6 || targetY < cy - 12) {
+          return feetY <= targetFloorY - 2;
+        }
+        return Math.abs(feetY - targetFloorY) < 16 || Math.abs(cy - wp.y) < 18;
+      }
+      return distWp < 22;
+    })();
+
+    const midX = (cx + targetX) * 0.5;
+    const hasDirectFloor =
+      Math.abs(targetX - cx) <= 55 ||
+      env.platforms.some(
+        p =>
+          p.type !== 'wall' &&
+          p.type !== 'shelter' &&
+          midX >= p.x - 4 &&
+          midX <= p.x + p.w + 4 &&
+          Math.abs(p.y - feetY) <= 32
+      );
+    const hasClearDirectPath =
+      directDist < 120 &&
+      Math.abs(targetY - cy) < 30 &&
+      !this.patrolPipeId &&
+      !this.activeWaypoint?.pipeId &&
+      !this.isClimbing &&
+      hasDirectFloor &&
+      !doesSegmentCrossAnyWall(cx, cy, targetX, targetY, wallBlockers);
+
+    if (hasClearDirectPath) {
       this.activeWaypoint = null;
     } else if (
       this.pathRecalcTimer <= 0 ||
       !this.activeWaypoint ||
       Math.hypot(targetX - this.cachedTargetX, targetY - this.cachedTargetY) > 65 ||
-      Math.hypot(cx - this.activeWaypoint.x, cy - this.activeWaypoint.y) < 24
+      waypointReached
     ) {
-      this.pathRecalcTimer = 0.28;
+      this.pathRecalcTimer = 0.22;
       this.cachedTargetX = targetX;
       this.cachedTargetY = targetY;
       this.activeWaypoint = findNextGraphWaypoint(
@@ -833,7 +1305,7 @@ export class AiSlugcat {
     const dx = steerX - cx;
     const dy = steerY - cy;
 
-    if (Math.abs(this.x - this.lastX) < 0.6 && Math.abs(this.y - this.lastY) < 0.6 && Math.hypot(dx, dy) > 16) {
+    if (Math.abs(this.x - this.lastX) < 0.6 && Math.abs(this.y - this.lastY) < 0.6 && Math.hypot(dx, dy) > 14) {
       this.stuckTimer += delta;
     } else {
       this.stuckTimer = 0;
@@ -841,23 +1313,157 @@ export class AiSlugcat {
     this.lastX = this.x;
     this.lastY = this.y;
 
-    const left = dx < -10;
-    const right = dx > 10;
-    const up = (this.activeWaypoint?.kind === 'pole' || Math.abs(dy) > 26) && dy < -14;
-    const down = (this.activeWaypoint?.kind === 'pole' || Math.abs(dy) > 26) && dy > 16;
-    const jump =
-      this.isGrounded &&
-      (this.stuckTimer > 0.35 ||
-        (this.activeWaypoint?.kind === 'jump' && dy < -12) ||
-        (dy < -28 && !up));
+    let left = dx < -10;
+    let right = dx > 10;
+    let up = false;
+    let down = false;
+    let jump = forceVaultJump;
 
-    if (this.stuckTimer > 1.2) {
-      this.stuckTimer = 0;
-      this.activeWaypoint = null;
-      this.pathRecalcTimer = 0;
-      this.patrolTargetX = Math.max(60, Math.min(env.width - 60, cx + (Math.random() < 0.5 ? -260 : 260)));
+    if (this.isClimbing && currentPole) {
+      const onWaypointPole =
+        !!this.activeWaypoint?.poleX && Math.abs(this.activeWaypoint.poleX - currentPole.x) < 22;
+      const climbGoalY = (this.activeWaypoint ? steerY : targetY) + 16;
+      const poleMaxTopReached = this.y <= currentPole.yMin - (this.height - 8);
+      const poleBottomReached = feetY >= currentPole.yMax - 4;
+      const goingUp = this.activeWaypoint ? steerY < cy - 10 : targetY < feetY - 22;
+      const goingDown =
+        !goingUp &&
+        (this.activeWaypoint ? steerY > cy + 14 : targetY > feetY + 14 || (onWaypointPole && targetY > cy + 18));
+
+      if (goingUp && !poleMaxTopReached && feetY > climbGoalY - 2) {
+        up = true;
+        left = false;
+        right = false;
+        if (onWaypointPole && Math.abs(steerY - cy) <= 22) {
+          this.pathRecalcTimer = 0;
+        }
+      } else if (goingDown && !poleBottomReached && feetY < climbGoalY - 2) {
+        down = true;
+        left = false;
+        right = false;
+        if (onWaypointPole && Math.abs(steerY - cy) <= 22) {
+          this.pathRecalcTimer = 0;
+        }
+      } else if (onWaypointPole && targetY > feetY + 24 && !poleBottomReached) {
+        // Still heading down this same pole toward lower target — keep climbing down and refresh waypoint
+        down = true;
+        left = false;
+        right = false;
+        this.pathRecalcTimer = 0;
+      } else if (onWaypointPole && targetY < cy - 28 && !poleMaxTopReached) {
+        // Still heading up this same pole toward higher target — keep climbing up and refresh waypoint
+        up = true;
+        left = false;
+        right = false;
+        this.pathRecalcTimer = 0;
+      } else {
+        const horizDiff = Math.abs(dx) > 12 ? dx : (targetX - cx);
+        const dirSign = horizDiff >= 0 ? 1 : -1;
+        left = dirSign < 0;
+        right = dirSign > 0;
+        this.facingRight = dirSign > 0;
+
+        const dismountX = cx + dirSign * 22;
+        const hasFloorUnder = env.platforms.some(
+          p =>
+            p.type !== 'wall' &&
+            p.type !== 'shelter' &&
+            dismountX >= p.x - 10 &&
+            dismountX <= p.x + p.w + 10 &&
+            p.y >= feetY - 12 &&
+            p.y <= feetY + 46
+        );
+        const needsVaultJump =
+          (poleMaxTopReached && targetY < feetY - 12) ||
+          targetY < feetY - 26 ||
+          !hasFloorUnder ||
+          this.poleStallTimer > 0.35;
+        if (needsVaultJump) {
+          jump = true;
+        }
+      }
+
+      if (!up && !down && !left && !right && !jump) {
+        this.poleStallTimer += delta;
+        if (this.poleStallTimer > 0.25) {
+          jump = true;
+          left = targetX < cx;
+          right = !left;
+          this.poleStallTimer = 0;
+        }
+      } else {
+        this.poleStallTimer = 0;
+      }
+    } else {
+      this.poleStallTimer = 0;
+      const waypointAllowsPoleGrab = !this.activeWaypoint || this.activeWaypoint.kind === 'pole';
+      up = waypointAllowsPoleGrab && (this.activeWaypoint?.kind === 'pole' || Math.abs(dy) > 36) && dy < -14;
+      down = waypointAllowsPoleGrab && (this.activeWaypoint?.kind === 'pole' || Math.abs(dy) > 36) && dy > 22;
+
+      let obstacleOrGapJump = false;
+      if (this.isGrounded && this.jumpCooldown <= 0) {
+        const dir = right ? 1 : left ? -1 : 0;
+        if (dir !== 0) {
+          const probeX = cx + dir * 24;
+          const hasFloorAhead = env.platforms.some(
+            p => probeX >= p.x && probeX <= p.x + p.w && Math.abs(p.y - feetY) <= 28
+          );
+          const hasStepUpAhead = env.platforms.some(
+            p =>
+              p.type !== 'wall' &&
+              p.type !== 'shelter' &&
+              probeX >= p.x - 6 &&
+              probeX <= p.x + p.w + 6 &&
+              p.y < feetY - 8 &&
+              feetY - p.y <= 92
+          );
+          if ((!hasFloorAhead && dy <= 24) || hasStepUpAhead) {
+            obstacleOrGapJump = true;
+          }
+        }
+      }
+
+      const nearPlannedPipeSameLevel =
+        !!this.patrolPipeId &&
+        Math.hypot(cx - this.patrolTargetX, cy - this.patrolTargetY) < 90 &&
+        Math.abs(this.patrolTargetY - cy) < 42;
+
+      jump =
+        forceVaultJump ||
+        (!nearPlannedPipeSameLevel &&
+          this.isGrounded &&
+          this.jumpCooldown <= 0 &&
+          (this.stuckTimer > 0.32 ||
+            obstacleOrGapJump ||
+            (this.activeWaypoint?.kind === 'jump' && dy < -10) ||
+            (dy < -28 && !up)));
     }
 
-    return { left, right, up, down, jump, grab, throwItem, eat };
+    if (this.stuckTimer > 1.05) {
+      this.stuckTimer = 0;
+      this.poleStallTimer = 0;
+      this.activeWaypoint = null;
+      this.pathRecalcTimer = 0;
+      this.patrolPipeId = null;
+      if (this.isClimbing) {
+        this.isClimbing = false;
+        this.poleDismountCooldown = 0.5;
+        this.lastPoleX = currentPole?.x ?? cx;
+        this.vy = -7.6;
+        this.vx = (targetX >= cx ? 1 : -1) * 4.8;
+      } else {
+        const plats = env.platforms.filter(p => p.type !== 'wall' && p.type !== 'shelter' && p.w >= 70 && p.y > 55);
+        if (plats.length > 0) {
+          const plat = plats[Math.floor(Math.random() * plats.length)];
+          this.patrolTargetX = plat.x + 25 + Math.random() * Math.max(10, plat.w - 50);
+          this.patrolTargetY = plat.y - 20;
+          this.patrolTimer = 4.5;
+        } else {
+          this.patrolTargetX = Math.max(60, Math.min(env.width - 60, cx + (Math.random() < 0.5 ? -260 : 260)));
+        }
+      }
+    }
+
+    return { left, right, up, down, jump, grab, throwItem, eat: false };
   }
 }

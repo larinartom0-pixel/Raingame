@@ -20,6 +20,7 @@ import {
   PlayerSaveData, DEFAULT_PLAYER_SAVE, BUILTIN_LOCATIONS,
   DEFAULT_OUTSKIRTS_LOCATION, SHELTER_OUTSKIRTS_LOCATION,
   getLocationById, getLocationFloorY, resolveSafeSpawn, resolveSafeLizardSpawn,
+  findNextRoomTowardDen,
   SlugcatCharacterId, SLUGCAT_CHARACTERS, roundToOneDecimal,
   ItemType, WeaponItemType, ShelterPearlSave, MAX_KARMA
 } from '../types';
@@ -28,6 +29,11 @@ import SettingsModal from './SettingsModal';
 import KarmaSymbol, { getKarmaLabel } from './KarmaSymbol';
 import { useGameSettings, formatKeyCode, KeyBindings, GameSettings } from '../settings';
 import { t } from '../i18n';
+import RoomMiniMapSvg, {
+  RoomMapItemMarker,
+  RoomMapLizardMarker,
+  RoomMapSlugcatMarker,
+} from './RoomMiniMapSvg';
 
 interface OutskirtsLocationProps {
   onBack: () => void;
@@ -385,11 +391,12 @@ export default function OutskirtsLocation({
   ) => void) | null>(null);
   const needsCycleResetRef = useRef<boolean>(false);
 
-  // Safari Mode: AI Slugcats, Observer Target, Possession & World Mini-Map
+  // Safari Mode & Unified World Mini-Map: Observer Target, Possession & Live Room Snapshots
   type SafariTarget = { type: 'lizard' | 'slugcat'; id: string } | null;
   interface SafariRoomSnapshot {
-    lizards: Array<{ id: string; hunting: boolean; grabbing: boolean; dead: boolean }>;
-    slugcats: Array<{ id: string; name: string; characterId: SlugcatCharacterId; dead: boolean; stunned: boolean }>;
+    lizards: RoomMapLizardMarker[];
+    slugcats: RoomMapSlugcatMarker[];
+    items: RoomMapItemMarker[];
   }
   const aiSlugcatsRef = useRef<Map<string, AiSlugcat>>(new Map());
   const [safariSelected, setSafariSelected] = useState<SafariTarget>(null);
@@ -403,6 +410,10 @@ export default function OutskirtsLocation({
     safariPossessingRef.current = safariPossessing;
   }, [safariPossessing]);
   const [showSafariWorldMap, setShowSafariWorldMap] = useState<boolean>(false);
+  const [worldMapTab, setWorldMapTab] = useState<'world' | 'room'>('world');
+  const [inspectedRoomId, setInspectedRoomId] = useState<string | null>(null);
+  const [showHudMiniMap, setShowHudMiniMap] = useState<boolean>(true);
+  const [hudCameraBox, setHudCameraBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [safariTargetInfo, setSafariTargetInfo] = useState<{
     name: string;
     sublabel: string;
@@ -901,20 +912,39 @@ export default function OutskirtsLocation({
       lizardsInitializedForCycle = true;
       if (cycleLizardsRef.current.size > 0) return;
 
-      for (const loc of BUILTIN_LOCATIONS) {
-        if (loc.isShelterRoom || loc.isLizardDenRoom) continue;
-        const spawnChance = loc.id === 'outskirts-default' ? 0.92 : 0.72;
-        if (Math.random() < spawnChance) {
-          const spawnX = loc.npcSpawn?.x ?? loc.lizardDen?.spawnX ?? Math.round((loc.width || 1000) * 0.68);
-          const spawnY = loc.npcSpawn?.y ?? loc.lizardDen?.spawnY ?? Math.max(120, getLocationFloorY(loc) - 28);
-          const safe = resolveSafeLizardSpawn(loc, spawnX, spawnY);
-          const liz = new PinkLizard(`pink-lizard-${loc.id}`, safe.x, safe.y);
-          cycleLizardsRef.current.set(`pink-lizard-${loc.id}`, {
-            id: `pink-lizard-${loc.id}`,
-            roomId: loc.id,
-            lizard: liz
-          });
+      const denRooms = BUILTIN_LOCATIONS.filter(loc => !!loc.isLizardDenRoom);
+      const fallbackHabitat = BUILTIN_LOCATIONS.filter(loc => !loc.isShelterRoom && !loc.isLizardDenRoom);
+      const spawnPool = denRooms.length > 0 ? denRooms : fallbackHabitat;
+      if (spawnPool.length === 0) return;
+
+      const shuffledDens = [...spawnPool];
+      for (let i = shuffledDens.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffledDens[i], shuffledDens[j]] = [shuffledDens[j], shuffledDens[i]];
+      }
+
+      const targetCount = 2 + Math.floor(Math.random() * 5); // 2 to 6 lizards per cycle
+      for (let idx = 0; idx < targetCount; idx++) {
+        const denLoc = shuffledDens[idx % shuffledDens.length];
+        const baseX = denLoc.npcSpawn?.x ?? 420;
+        const baseY = denLoc.npcSpawn?.y ?? 340;
+        const offsetX = idx % 2 === 0 ? -16 : 20;
+        const safe = resolveSafeLizardSpawn(denLoc, baseX + offsetX, baseY);
+        const lizId = `pink-lizard-${idx + 1}-${denLoc.id}`;
+        const liz = new PinkLizard(lizId, safe.x, safe.y);
+        liz.state = 'leaving_den';
+        liz.pipeCooldown = 0.25 + (idx % 3) * 0.55;
+        liz.patrolTimer = 8.0;
+        const exitPipe = denLoc.transitPipes.find(p => !!p.targetLocationId && !p.isShelterPipe);
+        if (exitPipe) {
+          liz.patrolTargetX = exitPipe.startX;
+          liz.patrolTargetY = exitPipe.startY;
         }
+        cycleLizardsRef.current.set(lizId, {
+          id: lizId,
+          roomId: denLoc.id,
+          lizard: liz
+        });
       }
     };
     ensureCycleLizardsInitialized();
@@ -935,18 +965,19 @@ export default function OutskirtsLocation({
         preferX: number;
         preferY: number;
       }> = [
-        { id: 'ai-slug-1', name: 'Блукач', roomId: 'outskirts-default', characterId: 'survivor', preferX: 210, preferY: 440 },
-        { id: 'ai-slug-2', name: 'Пілігрим', roomId: 'outskirts-default', characterId: 'monk', preferX: 740, preferY: 420 },
-        { id: 'ai-slug-3', name: 'Слідопит', roomId: 'drainage-system', characterId: 'survivor', preferX: 340, preferY: 410 },
-        { id: 'ai-slug-4', name: 'Мандрівник', roomId: 'industrial-complex', characterId: 'monk', preferX: 460, preferY: 400 },
+        { id: 'ai-slug-1', name: 'Блукач', roomId: 'shelter-outskirts', characterId: 'survivor', preferX: 255, preferY: 310 },
+        { id: 'ai-slug-2', name: 'Пілігрим', roomId: 'shelter-industrial', characterId: 'monk', preferX: 280, preferY: 310 },
+        { id: 'ai-slug-3', name: 'Слідопит', roomId: 'shelter-drainage', characterId: 'survivor', preferX: 270, preferY: 310 },
+        { id: 'ai-slug-4', name: 'Мандрівник', roomId: 'shelter-garbage', characterId: 'monk', preferX: 300, preferY: 310 },
       ];
 
-      for (const spec of specs) {
-        const loc = getLocationById(spec.roomId) || DEFAULT_OUTSKIRTS_LOCATION;
+      specs.forEach((spec, idx) => {
+        const loc = getLocationById(spec.roomId) || SHELTER_OUTSKIRTS_LOCATION;
         const safe = resolveSafeSpawn(loc, spec.preferX, spec.preferY);
         const bot = new AiSlugcat(spec.id, spec.name, loc.id, spec.characterId, safe.x, safe.y);
+        bot.pipeCooldown = 0.25 + idx * 0.25;
         aiSlugcatsRef.current.set(spec.id, bot);
-      }
+      });
     };
     ensureCycleAiSlugcatsInitialized();
 
@@ -2215,8 +2246,8 @@ export default function OutskirtsLocation({
         pinkLizard.stunTimer = 0;
         const safe = resolveSafeLizardSpawn(
           activeLoc,
-          activeEnv.denData?.spawnX ?? activeLoc.npcSpawn.x,
-          activeEnv.denData?.spawnY ?? activeLoc.npcSpawn.y
+          activeEnv.denData?.spawnX ?? activeLoc.npcSpawn?.x,
+          activeEnv.denData?.spawnY ?? activeLoc.npcSpawn?.y
         );
         pinkLizard.x = safe.x;
         pinkLizard.y = safe.y;
@@ -3033,12 +3064,16 @@ export default function OutskirtsLocation({
 
       if (isMap) {
         e.preventDefault();
-        if (!e.repeat) {
-          if (safariModeRef.current) {
-            setShowSafariWorldMap(prev => !prev);
-          } else {
-            setShowMapOverlay(prev => !prev);
-          }
+        if (!e.repeat && safariModeRef.current) {
+          setShowMapOverlay(false);
+          setShowSafariWorldMap(prev => {
+            const next = !prev;
+            if (next) {
+              setInspectedRoomId(currentLocationRef.current.id);
+              setWorldMapTab(customLocation ? 'room' : 'world');
+            }
+            return next;
+          });
         }
         return;
       }
@@ -3774,15 +3809,99 @@ export default function OutskirtsLocation({
               lizPossessedControls
             );
           } else {
-            // Simplified simulation for empty rooms with natural pipe emergence (never pops mid-air)
+            // Simplified simulation for empty rooms with natural pipe & den emergence
+            const moveBgLizardToRoom = (chosenPipe: EditorTransitPipe) => {
+              if (!chosenPipe.targetLocationId) return false;
+              const destRoom = getLocationById(chosenPipe.targetLocationId);
+              if (!destRoom || destRoom.isShelterRoom) return false;
+              const prevRoomId = entry.roomId;
+              const retPipe = destRoom.transitPipes.find(p => p.targetLocationId === prevRoomId);
+              const destSafe = resolveSafeLizardSpawn(
+                destRoom,
+                chosenPipe.targetSpawnX ?? retPipe?.startX,
+                chosenPipe.targetSpawnY ?? retPipe?.startY
+              );
+              entry.roomId = destRoom.id;
+              liz.pipeCooldown = 6.0;
+              if (liz.state === 'leaving_den') {
+                liz.state = 'patrol';
+                liz.patrolTimer = 6.0;
+                liz.patrolTargetX = destSafe.x > destRoom.width * 0.5 ? destSafe.x - 220 : destSafe.x + 220;
+                liz.patrolTargetY = destSafe.y;
+              }
+              if (retPipe) {
+                liz.startPipeEmergence(
+                  retPipe.endX,
+                  retPipe.endY,
+                  destSafe.x + liz.width / 2,
+                  destSafe.y + liz.height / 2,
+                  0.85
+                );
+              } else {
+                liz.x = destSafe.x;
+                liz.y = destSafe.y;
+                liz.vx = 0;
+                liz.vy = 0;
+                liz.resetProceduralPose(destSafe.x, destSafe.y);
+              }
+              const carriedAi = (liz.grabbedTarget === 'peer' && liz.grabbedPeerId)
+                ? aiSlugcatsRef.current.get(liz.grabbedPeerId)
+                : undefined;
+              if (carriedAi) {
+                carriedAi.roomId = destRoom.id;
+                carriedAi.resetPose(destSafe.x, destSafe.y);
+              }
+              refreshActiveRoomLizard();
+              if (destRoom.id === activeLoc.id) {
+                setLastAction(`Ящер виліз із труби у кімнату: ${destRoom.name}!`);
+              }
+              return true;
+            };
+
             if (liz.pipeTransit) {
               liz.pipeTransit.progress += delta / liz.pipeTransit.duration;
               const p = Math.min(1, liz.pipeTransit.progress);
               liz.x = liz.pipeTransit.fromX + (liz.pipeTransit.toX - liz.pipeTransit.fromX) * p - liz.width / 2;
               liz.y = liz.pipeTransit.fromY + (liz.pipeTransit.toY - liz.pipeTransit.fromY) * p - liz.height / 2;
+              const carriedAi = (liz.grabbedTarget === 'peer' && liz.grabbedPeerId)
+                ? aiSlugcatsRef.current.get(liz.grabbedPeerId)
+                : undefined;
+              if (carriedAi) {
+                carriedAi.x = liz.pipeTransit.fromX + (liz.pipeTransit.toX - liz.pipeTransit.fromX) * p - 12;
+                carriedAi.y = liz.pipeTransit.fromY + (liz.pipeTransit.toY - liz.pipeTransit.fromY) * p - 19;
+              }
               if (p >= 1) {
+                if (liz.pipeTransit.targetLocationId) {
+                  const destRoom = getLocationById(liz.pipeTransit.targetLocationId);
+                  if (destRoom) {
+                    const prevRoomId = entry.roomId;
+                    const retPipe = destRoom.transitPipes.find(tp => tp.targetLocationId === prevRoomId);
+                    const destSafe = resolveSafeLizardSpawn(
+                      destRoom,
+                      liz.pipeTransit.targetSpawnX ?? retPipe?.startX,
+                      liz.pipeTransit.targetSpawnY ?? retPipe?.startY
+                    );
+                    entry.roomId = destRoom.id;
+                    if (liz.state === 'leaving_den') liz.state = 'patrol';
+                    liz.pipeTransit = null;
+                    liz.pipeCooldown = 6.0;
+                    if (retPipe) {
+                      liz.startPipeEmergence(retPipe.endX, retPipe.endY, destSafe.x + liz.width / 2, destSafe.y + liz.height / 2, 0.85);
+                    } else {
+                      liz.x = destSafe.x;
+                      liz.y = destSafe.y;
+                      liz.resetProceduralPose(destSafe.x, destSafe.y);
+                    }
+                    if (carriedAi) {
+                      carriedAi.roomId = destRoom.id;
+                      carriedAi.resetPose(destSafe.x, destSafe.y);
+                    }
+                    refreshActiveRoomLizard();
+                    return;
+                  }
+                }
                 liz.pipeTransit = null;
-                liz.pipeCooldown = 8.0;
+                liz.pipeCooldown = 6.0;
               }
               liz.updateProceduralBody();
               return;
@@ -3798,6 +3917,89 @@ export default function OutskirtsLocation({
             }
             if (liz.pipeCooldown > 0) {
               liz.pipeCooldown = Math.max(0, liz.pipeCooldown - delta);
+            }
+
+            // Keep grabbed AI prey synced to lizard jaws in background rooms
+            const bgGrabbedAi = (liz.grabbedTarget === 'peer' && liz.grabbedPeerId)
+              ? aiSlugcatsRef.current.get(liz.grabbedPeerId)
+              : undefined;
+            if (bgGrabbedAi) {
+              const mouthOffsetX = liz.facingRight ? liz.width - 2 : -10;
+              bgGrabbedAi.x = liz.x + mouthOffsetX;
+              bgGrabbedAi.y = liz.y + 4;
+            }
+
+            // Background lizard emerging from one of the 3 Lizard Dens at cycle start / post-deposit
+            if (roomLoc.isLizardDenRoom && liz.state === 'leaving_den') {
+              const exitPipe = rEnv.transitPipes.find(p => !!p.targetLocationId && !p.isShelterPipe);
+              if (exitPipe) {
+                const lxMid = liz.x + liz.width / 2;
+                const lyMid = liz.y + liz.height / 2;
+                const dxP = exitPipe.startX - lxMid;
+                const dyP = exitPipe.startY - lyMid;
+                const distP = Math.hypot(dxP, dyP);
+                if (distP > 12) {
+                  liz.facingRight = dxP >= 0;
+                  liz.x += (dxP / distP) * (delta * 150);
+                  liz.y += (dyP / distP) * (delta * 150);
+                }
+                liz.updateProceduralBody();
+                if (liz.pipeCooldown <= 0 && distP < 65) {
+                  moveBgLizardToRoom(exitPipe);
+                }
+                return;
+              }
+            }
+
+            // Background lizard dragging grabbed prey home to its den
+            if (liz.grabbedTarget === 'peer' && bgGrabbedAi) {
+              if (roomLoc.isLizardDenRoom) {
+                const nestX = rEnv.denData ? rEnv.denData.x + rEnv.denData.w / 2 : 430;
+                const nestY = rEnv.denData ? rEnv.denData.y + rEnv.denData.h / 2 : 345;
+                const lxMid = liz.x + liz.width / 2;
+                const lyMid = liz.y + liz.height / 2;
+                const dNest = Math.hypot(nestX - lxMid, nestY - lyMid);
+                if (dNest > 18) {
+                  liz.facingRight = nestX >= lxMid;
+                  liz.x += ((nestX - lxMid) / dNest) * (delta * 140);
+                  liz.y += ((nestY - lyMid) / dNest) * (delta * 140);
+                }
+                bgGrabbedAi.x = liz.x + (liz.facingRight ? liz.width - 2 : -10);
+                bgGrabbedAi.y = liz.y + 4;
+                liz.updateProceduralBody();
+                if (dNest < 50) {
+                  liz.grabbedTarget = null;
+                  liz.grabbedPeerId = null;
+                  bgGrabbedAi.x = nestX - 12;
+                  bgGrabbedAi.y = nestY - 19;
+                  liz.state = 'leaving_den';
+                  liz.pipeCooldown = 0.8;
+                }
+                return;
+              } else {
+                const denPipe = rEnv.transitPipes.find(p => !!p.isDenPipe && !!p.targetLocationId?.startsWith('lizard-den-'));
+                const nextHop = !denPipe ? findNextRoomTowardDen(entry.roomId) : null;
+                const routePipe = denPipe || (nextHop ? rEnv.transitPipes.find(p => p.targetLocationId === nextHop && !p.isShelterPipe) : undefined);
+                if (routePipe) {
+                  const lxMid = liz.x + liz.width / 2;
+                  const lyMid = liz.y + liz.height / 2;
+                  const dxP = routePipe.startX - lxMid;
+                  const dyP = routePipe.startY - lyMid;
+                  const distP = Math.hypot(dxP, dyP);
+                  if (distP > 12) {
+                    liz.facingRight = dxP >= 0;
+                    liz.x += (dxP / distP) * (delta * 140);
+                    liz.y += (dyP / distP) * (delta * 140);
+                  }
+                  bgGrabbedAi.x = liz.x + (liz.facingRight ? liz.width - 2 : -10);
+                  bgGrabbedAi.y = liz.y + 4;
+                  liz.updateProceduralBody();
+                  if (liz.pipeCooldown <= 0 && distP < 70) {
+                    moveBgLizardToRoom(routePipe);
+                  }
+                  return;
+                }
+              }
             }
 
             // Persistent chase memory: if player escaped through an inter-room pipe, follow them!
@@ -3879,36 +4081,11 @@ export default function OutskirtsLocation({
             liz.updateProceduralBody();
 
             if (liz.pipeCooldown <= 0 && rEnv.transitPipes.length > 0) {
-              const interPipes = rEnv.transitPipes.filter(p => !!p.targetLocationId && !p.isShelterPipe);
-              if (interPipes.length > 0 && Math.random() < 0.0012) {
+              const interPipes = rEnv.transitPipes.filter(p => !!p.targetLocationId && !p.isShelterPipe && !(p.isDenPipe && !roomLoc.isLizardDenRoom));
+              if (interPipes.length > 0 && Math.random() < 0.0022) {
                 const chosenPipe = interPipes[Math.floor(Math.random() * interPipes.length)];
                 if (chosenPipe.targetLocationId) {
-                  const destRoom = getLocationById(chosenPipe.targetLocationId);
-                  if (destRoom) {
-                    const retPipe = destRoom.transitPipes.find(p => p.targetLocationId === entry.roomId);
-                    const destSafe = resolveSafeLizardSpawn(
-                      destRoom,
-                      chosenPipe.targetSpawnX ?? retPipe?.startX,
-                      chosenPipe.targetSpawnY ?? retPipe?.startY
-                    );
-                    entry.roomId = destRoom.id;
-                    liz.pipeCooldown = 12.0;
-                    if (retPipe) {
-                      liz.startPipeEmergence(
-                        retPipe.endX,
-                        retPipe.endY,
-                        destSafe.x + liz.width / 2,
-                        destSafe.y + liz.height / 2,
-                        0.85
-                      );
-                    } else {
-                      liz.x = destSafe.x;
-                      liz.y = destSafe.y;
-                      liz.vx = 0;
-                      liz.vy = 0;
-                      liz.resetProceduralPose(destSafe.x, destSafe.y);
-                    }
-                  }
+                  moveBgLizardToRoom(chosenPipe);
                 }
               }
             }
@@ -3917,6 +4094,7 @@ export default function OutskirtsLocation({
 
         // AI-Controlled Slugcats Simulation (Exclusive to Safari Mode)
         if (safariModeRef.current && aiSlugcatsRef.current.size > 0) {
+          const simulatedBgItemRooms = new Set<string>();
           for (const ai of aiSlugcatsRef.current.values()) {
             const aiRoomLoc = getLocationById(ai.roomId) || activeLoc;
             const aiEnv = getRoomEnv(aiRoomLoc);
@@ -3951,6 +4129,7 @@ export default function OutskirtsLocation({
               : null;
 
             const prevItemCount = aiRoomItems.length;
+            let bgItemsMutated = false;
             ai.update(
               delta,
               {
@@ -3998,7 +4177,7 @@ export default function OutskirtsLocation({
                     switchSpectatorViewRoom(destLoc, safe.x, safe.y);
                   }
                 },
-                onThrowItem: (thrower, thrown, dirSign) => {
+                onThrowItem: (thrower, thrown, dirSign, aimPos) => {
                   const wItem = thrown as WorldItem;
                   wItem.isHeld = false;
                   wItem.heldBy = undefined;
@@ -4007,9 +4186,24 @@ export default function OutskirtsLocation({
                   wItem.x = thrower.chest.x + dirSign * 14;
                   wItem.y = thrower.chest.y - 2;
                   const isSp = wItem.type === 'spear' || wItem.type === 'explosive_spear';
-                  wItem.vx = dirSign * (isSp ? 16 : 11);
-                  wItem.vy = isSp ? -0.9 : -3.4;
+                  if (aimPos) {
+                    const dx = aimPos.x - wItem.x;
+                    const dy = aimPos.y - wItem.y;
+                    const speed = isSp ? 16 : (wItem.type === 'rock' || wItem.type === 'cherrybomb' ? 12.5 : 11);
+                    const g = isSp ? 0.08 : 0.22;
+                    const dist = Math.max(24, Math.hypot(dx, dy));
+                    const tFrames = dist / speed;
+                    const rawVx = dx / tFrames;
+                    const rawVy = (dy - 0.5 * g * tFrames * tFrames) / tFrames;
+                    const mag = Math.hypot(rawVx, rawVy) || 1;
+                    wItem.vx = (rawVx / mag) * speed;
+                    wItem.vy = (rawVy / mag) * speed;
+                  } else {
+                    wItem.vx = dirSign * (isSp ? 16 : 11);
+                    wItem.vy = isSp ? -0.9 : -3.4;
+                  }
                   wItem.isAirborne = true;
+                  bgItemsMutated = true;
                   if (wItem.type === 'cherrybomb') {
                     wItem.explosiveArmed = true;
                     wItem.fuseTimer = 0.65;
@@ -4025,6 +4219,7 @@ export default function OutskirtsLocation({
                 onConsumeItem: (consumer, consumed) => {
                   const idx = aiRoomItems.indexOf(consumed);
                   if (idx >= 0) aiRoomItems.splice(idx, 1);
+                  bgItemsMutated = true;
                   if (consumer.roomId === activeLoc.id) {
                     soundEngine.playEatComplete();
                   } else {
@@ -4032,11 +4227,100 @@ export default function OutskirtsLocation({
                   }
                 },
                 onSoundPickup: () => {
+                  bgItemsMutated = true;
                   if (ai.roomId === activeLoc.id) soundEngine.playPickup();
                 },
               },
-              aiPossessedCtrl
+              aiPossessedCtrl,
+              {
+                isShelterRoom: !!aiRoomLoc.isShelterRoom,
+                isLizardDenRoom: !!aiRoomLoc.isLizardDenRoom,
+                cycleRemainingSeconds: cycleSecondsLeftRef.current,
+                isRaining: cycleSecondsLeftRef.current <= 0,
+              }
             );
+
+            // Lightweight projectile & stuck-spear simulation for background rooms so offscreen AI combat resolves properly
+            if (!isInActiveRoom && ai.roomId === aiRoomLoc.id && !simulatedBgItemRooms.has(aiRoomLoc.id)) {
+              simulatedBgItemRooms.add(aiRoomLoc.id);
+              for (let bgIdx = aiRoomItems.length - 1; bgIdx >= 0; bgIdx--) {
+                const bgItem = aiRoomItems[bgIdx];
+                if (bgItem.isHeld) continue;
+                if (bgItem.isStuck && bgItem.stuckTarget === 'lizard') {
+                  const stuckLiz = bgItem.stuckLizardId
+                    ? roomLizards.find(l => l.id === bgItem.stuckLizardId)
+                    : roomLizards[0];
+                  if (stuckLiz) {
+                    bgItem.x = stuckLiz.x + stuckLiz.width / 2 + (bgItem.stuckOffsetX ?? 0);
+                    bgItem.y = stuckLiz.y + stuckLiz.height / 2 + (bgItem.stuckOffsetY ?? 0);
+                    bgItemsMutated = true;
+                  }
+                  continue;
+                }
+                if (!bgItem.isAirborne) continue;
+                bgItemsMutated = true;
+                const isSp = bgItem.type === 'spear' || bgItem.type === 'explosive_spear';
+                bgItem.vy += isSp ? 0.08 : 0.22;
+                bgItem.vx *= isSp ? 0.998 : 0.995;
+                bgItem.x += bgItem.vx;
+                bgItem.y += bgItem.vy;
+                if (isSp) bgItem.rotation = Math.atan2(bgItem.vy, bgItem.vx);
+
+                let hitLizBg = false;
+                for (const targetLiz of roomLizards) {
+                  if (targetLiz.state === 'dead' || targetLiz.pipeTransit) continue;
+                  const lizHit = targetLiz.hitTestPoint(bgItem.x, bgItem.y, isSp ? 10 : 7);
+                  if (lizHit.hit) {
+                    hitLizBg = true;
+                    const aiAttacker = bgItem.thrownBy ? aiSlugcatsRef.current.get(bgItem.thrownBy) : undefined;
+                    const cfg = aiAttacker ? SLUGCAT_CHARACTERS[aiAttacker.characterId] : SLUGCAT_CHARACTERS.survivor;
+                    const dmg = isSp
+                      ? Math.round((bgItem.type === 'explosive_spear' ? 0.85 : 1.0) * cfg.outgoingDamageMult * lizHit.damageMult * 100) / 100
+                      : Math.round(0.2 * cfg.outgoingDamageMult * lizHit.damageMult * 100) / 100;
+                    const stun = roundToOneDecimal((isSp ? 2.5 : 1.8) * cfg.outgoingStunMult * lizHit.stunMult);
+                    targetLiz.takeDamage(dmg, stun);
+                    targetLiz.vx += bgItem.vx * 0.12;
+                    targetLiz.vy += -2.0;
+                    bgItem.isAirborne = false;
+                    if (isSp) {
+                      bgItem.isStuck = true;
+                      bgItem.stuckTarget = 'lizard';
+                      bgItem.stuckLizardId = targetLiz.id;
+                      bgItem.stuckOffsetX = lizHit.offsetX;
+                      bgItem.stuckOffsetY = lizHit.offsetY;
+                      bgItem.stuckAngle = bgItem.rotation;
+                      bgItem.vx = 0;
+                      bgItem.vy = 0;
+                    } else {
+                      bgItem.vx = -bgItem.vx * 0.3;
+                      bgItem.vy = -1.6;
+                    }
+                    break;
+                  }
+                }
+                if (hitLizBg) continue;
+
+                // Stop airborne items hitting walls/floor in background room
+                let hitWallBg = false;
+                for (const plat of aiEnv.platforms) {
+                  if (plat.type === 'wall' || plat.type === 'shelter' || plat.h >= 30) {
+                    if (bgItem.x >= plat.x && bgItem.x <= plat.x + plat.w && bgItem.y >= plat.y && bgItem.y <= plat.y + plat.h) {
+                      hitWallBg = true;
+                      bgItem.isAirborne = false;
+                      bgItem.vx = -bgItem.vx * 0.25;
+                      bgItem.vy = -1.2;
+                      break;
+                    }
+                  }
+                }
+                if (!hitWallBg && (bgItem.y >= aiEnv.floorY - 6 || bgItem.x < 14 || bgItem.x > aiEnv.width - 14)) {
+                  bgItem.y = Math.min(aiEnv.floorY - 6, bgItem.y);
+                  bgItem.isAirborne = false;
+                  bgItem.vx = 0;
+                  bgItem.vy = 0;
+                }
+              }
+            }
 
             // Den hazard for ungrabbed AI Slugcats in background or active rooms
             if (!aiEnv.denData || aiRoomLoc.isLizardDenRoom) {
@@ -4059,7 +4343,23 @@ export default function OutskirtsLocation({
               }
             }
 
-            if (!isInActiveRoom && ai.roomId === aiRoomLoc.id && aiRoomItems.length !== prevItemCount) {
+            // Heavy rain downpour hazard for unsheltered AI Slugcats (after 18s build-up)
+            if (
+              cycleSecondsLeftRef.current <= 0 &&
+              localStormSeconds >= 18.0 &&
+              !aiRoomLoc.isShelterRoom &&
+              !aiRoomLoc.isLizardDenRoom &&
+              ai.state !== 'dead' &&
+              ai.state !== 'sleeping'
+            ) {
+              ai.hp = Math.max(0, ai.hp - (1.0 / 12.0) * delta);
+              if (ai.hp <= 0) {
+                ai.state = 'dead';
+                ai.stunTimer = 0;
+              }
+            }
+
+            if (!isInActiveRoom && ai.roomId === aiRoomLoc.id && (bgItemsMutated || aiRoomItems.length !== prevItemCount)) {
               syncRoomItemsCache(aiRoomLoc.id, aiRoomItems);
             }
           }
@@ -4195,7 +4495,7 @@ export default function OutskirtsLocation({
         soundEngine.setStormVolume(stormIntensity * 0.85);
 
         if (safariModeRef.current) {
-          if (localStormSeconds >= 10.0) {
+          if (localStormSeconds >= 32.0) {
             localStormSeconds = 0;
             const nextDur = getRandomCycleSeconds();
             cycleSecondsLeftRef.current = nextDur;
@@ -5721,13 +6021,103 @@ export default function OutskirtsLocation({
         });
       }
 
-      // Sync state for React HUD telemetry + Safari World Mini-Map periodically
+      // Sync state for React HUD telemetry + Safari Live Mini-Map & World Snapshot periodically
       telemetryThrottleTimer += delta;
-      const throttleTarget = safariModeRef.current ? 0.25 : 0.5;
+      const throttleTarget = safariModeRef.current ? 0.22 : 0.5;
       if (telemetryThrottleTimer > throttleTarget) {
         telemetryThrottleTimer = 0;
 
         if (safariModeRef.current) {
+          // Build unified live world snapshot (platforms + lizards + slugcats + items) across all rooms
+          const snap: Record<string, SafariRoomSnapshot> = {};
+          const ensureRoomSnap = (roomId: string): SafariRoomSnapshot => {
+            if (!snap[roomId]) snap[roomId] = { lizards: [], slugcats: [], items: [] };
+            return snap[roomId];
+          };
+
+          cycleLizardsRef.current.forEach((le) => {
+            ensureRoomSnap(le.roomId).lizards.push({
+              id: le.id,
+              x: Math.round(le.lizard.x + le.lizard.width / 2),
+              y: Math.round(le.lizard.y + le.lizard.height / 2),
+              facingRight: le.lizard.facingRight,
+              hunting: le.lizard.state === 'hunt' || le.lizard.state === 'drag_prey',
+              grabbing: !!le.lizard.grabbedTarget,
+              stunned: le.lizard.state === 'stunned',
+              dead: le.lizard.state === 'dead',
+            });
+          });
+
+          aiSlugcatsRef.current.forEach((ai) => {
+            ensureRoomSnap(ai.roomId).slugcats.push({
+              id: ai.id,
+              name: ai.name,
+              characterId: ai.characterId,
+              x: Math.round(ai.x + ai.width / 2),
+              y: Math.round(ai.y + ai.height / 2),
+              dead: ai.state === 'dead',
+              stunned: ai.state === 'stunned',
+              sleeping: ai.state === 'sleeping',
+              heldItem: ai.heldItem ? ai.heldItem.type : null,
+            });
+          });
+
+          // Current room live items
+          const activeSnap = ensureRoomSnap(activeLoc.id);
+          for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            if (it.isHeld) continue;
+            activeSnap.items.push({
+              id: it.id,
+              x: Math.round(it.x),
+              y: Math.round(it.y),
+              type: it.type,
+              pearlVariant: it.pearlVariant,
+            });
+          }
+
+          // Background rooms cached or baseline items
+          for (let i = 0; i < BUILTIN_LOCATIONS.length; i++) {
+            const bLoc = BUILTIN_LOCATIONS[i];
+            if (bLoc.id === activeLoc.id) continue;
+            const roomSnap = ensureRoomSnap(bLoc.id);
+            const cached = cycleRoomItemsCache.current.get(bLoc.id);
+            if (cached) {
+              for (let j = 0; j < cached.length; j++) {
+                const it = cached[j];
+                if (it.isHeld) continue;
+                roomSnap.items.push({
+                  id: it.id,
+                  x: Math.round(it.x),
+                  y: Math.round(it.y),
+                  type: it.type,
+                  pearlVariant: it.pearlVariant,
+                });
+              }
+            } else {
+              for (let j = 0; j < bLoc.items.length; j++) {
+                const it = bLoc.items[j];
+                roomSnap.items.push({
+                  id: it.id,
+                  x: Math.round(it.x),
+                  y: Math.round(it.y),
+                  type: it.type,
+                  pearlVariant: it.pearlVariant,
+                });
+              }
+            }
+          }
+
+          setSafariWorldSnapshot(snap);
+
+          const camZoom = zoomRef.current;
+          setHudCameraBox({
+            x: Math.round(camera.x),
+            y: Math.round(camera.y),
+            w: Math.round(Math.min(activeEnv.width, CANVAS_WIDTH / camZoom)),
+            h: Math.round(Math.min(activeEnv.height, CANVAS_HEIGHT / camZoom)),
+          });
+
           const sel = safariSelectedRef.current;
           if (!sel) {
             setSafariTargetInfo(null);
@@ -5756,36 +6146,16 @@ export default function OutskirtsLocation({
                 const dest = getLocationById(ai.roomId);
                 if (dest) switchSpectatorViewRoom(dest, ai.x, ai.y);
               }
+              const reqFood = SLUGCAT_CHARACTERS[ai.characterId].requiredFood;
+              const statusNote = ai.state === 'sleeping' ? ' • Спить в укритті' : '';
               setSafariTargetInfo({
                 name: ai.name,
-                sublabel: `${ai.characterId === 'monk' ? 'Монах' : 'Виживший'} • ${getLocationById(ai.roomId)?.name.split(' (')[0] || ai.roomId}`,
+                sublabel: `${ai.characterId === 'monk' ? 'Монах' : 'Виживший'} • ${ai.foodCount}/${reqFood} їжі • ${getLocationById(ai.roomId)?.name.split(' (')[0] || ai.roomId}${statusNote}`,
                 isDead: ai.state === 'dead',
                 heldItem: ai.heldItem ? ai.heldItem.type : null,
               });
             }
           }
-
-          const snap: Record<string, SafariRoomSnapshot> = {};
-          cycleLizardsRef.current.forEach((le) => {
-            if (!snap[le.roomId]) snap[le.roomId] = { lizards: [], slugcats: [] };
-            snap[le.roomId].lizards.push({
-              id: le.id,
-              hunting: le.lizard.state === 'hunt' || le.lizard.state === 'drag_prey',
-              grabbing: !!le.lizard.grabbedTarget,
-              dead: le.lizard.state === 'dead',
-            });
-          });
-          aiSlugcatsRef.current.forEach((ai) => {
-            if (!snap[ai.roomId]) snap[ai.roomId] = { lizards: [], slugcats: [] };
-            snap[ai.roomId].slugcats.push({
-              id: ai.id,
-              name: ai.name,
-              characterId: ai.characterId,
-              dead: ai.state === 'dead',
-              stunned: ai.state === 'stunned',
-            });
-          });
-          setSafariWorldSnapshot(snap);
         } else {
           const speed = Math.sqrt(player.vx * player.vx + player.vy * player.vy);
 
@@ -5972,17 +6342,25 @@ export default function OutskirtsLocation({
         ctx.stroke();
       }
 
-      // Distant industrial girders silhouetted
+      // Distant industrial girders silhouetted across full room span
       ctx.fillStyle = '#221d2a';
-      ctx.fillRect(100, 80, 50, activeEnv.height - 80);
-      ctx.fillRect(Math.min(700, activeEnv.width - 140), 40, 60, activeEnv.height - 40);
+      for (let gx = 100; gx < activeEnv.width - 90; gx += 540) {
+        const topY = (Math.floor(gx / 540) % 2 === 0) ? 70 : 35;
+        const gw = (Math.floor(gx / 540) % 2 === 0) ? 50 : 62;
+        ctx.fillRect(gx, topY, gw, activeEnv.height - topY);
+      }
 
-      // Faint background block drawings
-      ctx.fillStyle = '#262030';
-      ctx.fillRect(360, 200, 280, 100);
-      ctx.strokeStyle = '#32293e';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(360, 200, 280, 100);
+      // Faint background masonry block silhouettes
+      for (let bx = 340; bx < activeEnv.width - 260; bx += 680) {
+        const startY = activeEnv.height > 900 ? 220 : 180;
+        for (let by = startY; by < activeEnv.height - 260; by += 440) {
+          ctx.fillStyle = '#262030';
+          ctx.fillRect(bx, by, 280, 100);
+          ctx.strokeStyle = '#32293e';
+          ctx.lineWidth = 4;
+          ctx.strokeRect(bx, by, 280, 100);
+        }
+      }
 
       // 2. Render Climbing Poles
       activeEnv.poles.forEach((pole) => {
@@ -7709,20 +8087,30 @@ export default function OutskirtsLocation({
 
   triggerHibernateRef.current = handleHibernate;
 
-  const SAFARI_MAP_NODES: Record<string, { x: number; y: number; code: string; kind: 'region' | 'shelter' | 'den' }> = {
-    'chimney-canopy': { x: 500, y: 78, code: 'CC', kind: 'region' },
-    'shelter-chimney': { x: 720, y: 66, code: 'S-CC', kind: 'shelter' },
-    'industrial-complex': { x: 500, y: 205, code: 'HI', kind: 'region' },
-    'shelter-industrial': { x: 665, y: 150, code: 'S-HI', kind: 'shelter' },
-    'shaded-citadel': { x: 815, y: 205, code: 'SH', kind: 'region' },
-    'shelter-shaded': { x: 935, y: 205, code: 'S-SH', kind: 'shelter' },
-    'outskirts-default': { x: 255, y: 265, code: 'SU', kind: 'region' },
-    'shelter-outskirts': { x: 100, y: 210, code: 'S-SU', kind: 'shelter' },
-    'lizard-den-outskirts': { x: 100, y: 318, code: 'DEN', kind: 'den' },
-    'drainage-system': { x: 255, y: 420, code: 'DS', kind: 'region' },
-    'shelter-drainage': { x: 95, y: 445, code: 'S-DS', kind: 'shelter' },
-    'garbage-wastes': { x: 540, y: 400, code: 'GW', kind: 'region' },
-    'shelter-garbage': { x: 540, y: 495, code: 'S-GW', kind: 'shelter' },
+  const SAFARI_MAP_NODES: Record<string, { x: number; y: number; code: string; kind: 'region' | 'shelter' | 'den'; isHuge?: boolean }> = {
+    'chimney-canopy': { x: 580, y: 90, code: 'SU_C01', kind: 'region' },
+    'shelter-chimney': { x: 765, y: 52, code: 'S05', kind: 'shelter' },
+    'industrial-complex': { x: 285, y: 130, code: 'SU_B01', kind: 'region' },
+    'shelter-industrial': { x: 90, y: 62, code: 'S03', kind: 'shelter' },
+    'shaded-citadel': { x: 875, y: 165, code: 'SU_C02', kind: 'region' },
+    'shelter-shaded': { x: 1065, y: 92, code: 'S06', kind: 'shelter' },
+
+    'outskirts-default': { x: 275, y: 305, code: 'SU_A01', kind: 'region' },
+    'shelter-outskirts': { x: 86, y: 225, code: 'S01', kind: 'shelter' },
+    'lizard-den-outskirts': { x: 86, y: 365, code: 'DEN1', kind: 'den' },
+
+    'outskirts-great-hall': { x: 580, y: 305, code: 'SU_H01', kind: 'region', isHuge: true },
+    'lizard-den-hall': { x: 580, y: 445, code: 'DEN2', kind: 'den' },
+
+    'outskirts-bridge': { x: 875, y: 320, code: 'SU_D02', kind: 'region' },
+    'outskirts-east-gate': { x: 1065, y: 320, code: 'SU_E01', kind: 'region' },
+    'lizard-den-east': { x: 1065, y: 455, code: 'DEN3', kind: 'den' },
+
+    'drainage-system': { x: 275, y: 480, code: 'SU_A02', kind: 'region' },
+    'shelter-drainage': { x: 86, y: 515, code: 'S02', kind: 'shelter' },
+    'garbage-wastes': { x: 450, y: 585, code: 'SU_B02', kind: 'region' },
+    'shelter-garbage': { x: 245, y: 615, code: 'S04', kind: 'shelter' },
+    'outskirts-south': { x: 805, y: 575, code: 'SU_D01', kind: 'region' },
   };
 
   const safariMapEdges = React.useMemo(() => {
@@ -7839,11 +8227,16 @@ export default function OutskirtsLocation({
             <span className="font-bold hidden sm:inline truncate max-w-[170px]">{currentLocation.name.split(' (')[0]}</span>
           </div>
 
-          {/* Safari Minimalist World Mini-Map Button */}
+          {/* Safari World & Room Mini-Map Button (Safari Mode Only) */}
           {safariMode && (
             <button
               type="button"
-              onClick={() => setShowSafariWorldMap(true)}
+              onClick={() => {
+                setShowMapOverlay(false);
+                setInspectedRoomId(currentLocation.id);
+                setWorldMapTab(customLocation ? 'room' : 'world');
+                setShowSafariWorldMap(true);
+              }}
               className="px-2.5 py-1.5 rounded-lg border border-emerald-500/70 bg-emerald-950/60 hover:bg-emerald-900/75 text-emerald-200 hover:text-white transition-all cursor-pointer flex items-center gap-1.5 text-xs font-mono tracking-wider shadow-[0_0_12px_rgba(16,185,129,0.25)] active:scale-95"
               title={t(lang, 'safariWorldMapTitle')}
             >
@@ -8026,16 +8419,99 @@ export default function OutskirtsLocation({
             </div>
           )}
 
-          {/* ON-CANVAS QUICK CONTROLS (FULLSCREEN) */}
-          <div className="absolute top-2.5 right-2.5 z-30 flex items-center gap-1.5">
-            <button
-              onClick={toggleFullscreen}
-              className="px-2 py-1.5 rounded-lg bg-black/60 hover:bg-black/85 border border-white/20 text-white/90 hover:text-white transition-all cursor-pointer backdrop-blur-sm active:scale-95 flex items-center gap-1.5 text-[10px] font-mono shadow-lg"
-              title={isFullscreen ? t(lang, 'fullscreenExit') : t(lang, 'fullscreenEnter')}
-            >
-              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-amber-400" /> : <Maximize2 className="w-3.5 h-3.5 text-amber-400" />}
-              <span className="hidden xs:inline font-bold">{isFullscreen ? t(lang, 'fullscreenExit') : t(lang, 'fullscreenEnter')}</span>
-            </button>
+          {/* ON-CANVAS QUICK CONTROLS (FULLSCREEN + SAFARI COMPACT LIVE ROOM MINI-MAP) */}
+          <div className="absolute top-2.5 right-2.5 z-30 flex flex-col items-end gap-1.5 pointer-events-none select-none">
+            <div className="flex items-center gap-1.5 pointer-events-auto">
+              {safariMode && (
+                <button
+                  type="button"
+                  onClick={() => setShowHudMiniMap(prev => !prev)}
+                  className={`px-2 py-1.5 rounded-lg border transition-all cursor-pointer backdrop-blur-sm active:scale-95 flex items-center gap-1 text-[10px] font-mono shadow-lg ${
+                    showHudMiniMap
+                      ? 'bg-emerald-950/75 border-emerald-500/60 text-emerald-200'
+                      : 'bg-black/60 hover:bg-black/85 border-white/20 text-zinc-300'
+                  }`}
+                  title={showHudMiniMap ? t(lang, 'hudMiniMapHide') : t(lang, 'hudMiniMapShow')}
+                >
+                  <MapIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline font-bold">
+                    {SAFARI_MAP_NODES[currentLocation.id]?.code || 'MAP'}
+                  </span>
+                </button>
+              )}
+
+              <button
+                onClick={toggleFullscreen}
+                className="px-2 py-1.5 rounded-lg bg-black/60 hover:bg-black/85 border border-white/20 text-white/90 hover:text-white transition-all cursor-pointer backdrop-blur-sm active:scale-95 flex items-center gap-1.5 text-[10px] font-mono shadow-lg"
+                title={isFullscreen ? t(lang, 'fullscreenExit') : t(lang, 'fullscreenEnter')}
+              >
+                {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-amber-400" /> : <Maximize2 className="w-3.5 h-3.5 text-amber-400" />}
+                <span className="hidden xs:inline font-bold">{isFullscreen ? t(lang, 'fullscreenExit') : t(lang, 'fullscreenEnter')}</span>
+              </button>
+            </div>
+
+            {safariMode && showHudMiniMap && (() => {
+              const curSnap = safariWorldSnapshot[currentLocation.id];
+              const curLizards = curSnap?.lizards || [];
+              const curSlugcats = curSnap?.slugcats || [];
+              const curItems = curSnap?.items || [];
+              const roomCode = SAFARI_MAP_NODES[currentLocation.id]?.code || currentLocation.name.split(' (')[0];
+              const liveLizCount = curLizards.filter(l => !l.dead).length;
+              const liveSlugCount = curSlugcats.filter(s => !s.dead).length;
+              return (
+                <div className="pointer-events-auto rounded-xl bg-black/80 backdrop-blur-md border border-emerald-500/50 shadow-2xl overflow-hidden transition-all w-[132px] sm:w-[176px]">
+                  <div className="px-2 py-0.5 bg-zinc-950/90 border-b border-zinc-800/80 flex items-center justify-between gap-1 font-mono text-[9px]">
+                    <span className="font-bold truncate text-emerald-300">
+                      {roomCode}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {liveSlugCount > 0 && (
+                        <span className="flex items-center gap-0.5 text-yellow-300 font-bold" title={t(lang, 'safariLegendSlugcat')}>
+                          <span className="w-1.5 h-1.5 rounded-full bg-yellow-300 inline-block" />
+                          {liveSlugCount}
+                        </span>
+                      )}
+                      {liveLizCount > 0 && (
+                        <span className="flex items-center gap-0.5 text-pink-400 font-bold" title={t(lang, 'safariLegendLizard')}>
+                          <span className="w-1.5 h-1.5 rounded-full bg-pink-500 inline-block" />
+                          {liveLizCount}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMapOverlay(false);
+                      setInspectedRoomId(currentLocation.id);
+                      setWorldMapTab(customLocation ? 'room' : 'world');
+                      setShowSafariWorldMap(true);
+                    }}
+                    className="block w-full p-1 cursor-pointer hover:bg-zinc-900/60 transition-colors"
+                    title={t(lang, 'safariWorldMapTitle')}
+                  >
+                    <div
+                      className="w-full max-h-[86px] sm:max-h-[108px] flex items-center justify-center"
+                      style={{
+                        aspectRatio: `${currentLocation.width || 1000} / ${currentLocation.height || 580}`,
+                      }}
+                    >
+                      <RoomMiniMapSvg
+                        location={currentLocation}
+                        lizards={curLizards}
+                        slugcats={curSlugcats}
+                        items={curItems}
+                        cameraBox={hudCameraBox}
+                        selectedTargetId={safariSelected?.id ?? null}
+                        variant="compact"
+                        className="w-full h-full rounded"
+                      />
+                    </div>
+                  </button>
+                </div>
+              );
+            })()}
           </div>
 
           {/* BOTTOM-LEFT GAME SCREEN OVERLAY: DISTINCT KARMA GLYPH + 10 CLOCKWISE CYCLE DOTS */}
@@ -8186,241 +8662,90 @@ export default function OutskirtsLocation({
           </div>
           )}
 
-          {/* HOLOGRAPHIC ROOM MAP OVERLAY (КАРТА КІМНАТИ ОКРАЇН) */}
+          {/* HOLOGRAPHIC ROOM MAP OVERLAY */}
           <AnimatePresence>
-            {showMapOverlay && (
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                transition={{ duration: 0.15 }}
-                className="absolute inset-2 sm:inset-4 z-40 bg-black/94 backdrop-blur-md rounded-2xl border-2 border-amber-600/60 p-3 sm:p-5 flex flex-col justify-between shadow-2xl font-mono select-none"
-              >
-                {/* Map Header */}
-                <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
-                  <div className="flex items-center gap-2">
-                    <div className="w-6 h-6 rounded-full border border-amber-400 bg-amber-950/50 flex items-center justify-center">
-                      <Compass className="w-3.5 h-3.5 text-amber-400" />
+            {showMapOverlay && (() => {
+              const curSnap = safariWorldSnapshot[currentLocation.id];
+              const curLizards = curSnap?.lizards || telemetry.roomLizards.map(l => ({ id: l.id, x: l.x, y: l.y }));
+              const curSlugcats = curSnap?.slugcats || [{
+                id: 'local',
+                name: charConfig.name,
+                characterId,
+                x: telemetry.x,
+                y: telemetry.y,
+                isPlayer: true,
+              }];
+              const curItems = curSnap?.items || [];
+              return (
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.95 }}
+                  transition={{ duration: 0.15 }}
+                  className="absolute inset-2 sm:inset-4 z-40 bg-black/94 backdrop-blur-md rounded-2xl border-2 border-amber-600/60 p-3 sm:p-5 flex flex-col justify-between shadow-2xl font-mono select-none"
+                >
+                  <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
+                    <div className="flex items-center gap-2">
+                      <div className="w-6 h-6 rounded-full border border-amber-400 bg-amber-950/50 flex items-center justify-center">
+                        <Compass className="w-3.5 h-3.5 text-amber-400" />
+                      </div>
+                      <div>
+                        <h3 className="text-xs sm:text-sm font-bold text-amber-400 tracking-wider">
+                          {currentLocation.name.toUpperCase()} // {currentLocation.region}
+                        </h3>
+                        <p className="text-[9px] text-zinc-400">
+                          Платформи, шести, труби, слимакокоти, ящери та предмети
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <h3 className="text-xs sm:text-sm font-bold text-amber-400 tracking-wider">
-                        ГОЛОГРАФІЧНА КАРТА: {currentLocation.name.toUpperCase()} // {currentLocation.region}
-                      </h3>
-                      <p className="text-[9px] text-zinc-400">
-                        Rain Game Room Radar • Позиція слимакокота, платформи, шести та труби
-                      </p>
-                    </div>
+
+                    <button
+                      onClick={() => setShowMapOverlay(false)}
+                      className="p-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
                   </div>
 
-                  <button
-                    onClick={() => setShowMapOverlay(false)}
-                    className="p-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-white cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {/* Tactical Room Schematic SVG */}
-                <div className="relative flex-1 w-full my-2 bg-zinc-950/80 rounded-xl border border-zinc-800 overflow-hidden flex items-center justify-center p-2">
-                  <svg
-                    viewBox={`0 0 ${currentLocation.width || 1000} ${currentLocation.height || 580}`}
-                    className="w-full h-full object-contain"
-                  >
-                    {/* Background grid */}
-                    <defs>
-                      <pattern id="mapgrid" width="40" height="40" patternUnits="userSpaceOnUse">
-                        <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(245, 158, 11, 0.08)" strokeWidth="1" />
-                      </pattern>
-                    </defs>
-                    <rect
-                      width={currentLocation.width || 1000}
-                      height={currentLocation.height || 580}
-                      fill="url(#mapgrid)"
+                  <div className="relative flex-1 w-full my-2 bg-zinc-950/80 rounded-xl border border-zinc-800 overflow-hidden flex items-center justify-center p-2">
+                    <RoomMiniMapSvg
+                      location={currentLocation}
+                      lizards={curLizards}
+                      slugcats={curSlugcats}
+                      items={curItems}
+                      cameraBox={hudCameraBox}
+                      selectedTargetId={safariSelected?.id ?? null}
+                      variant="detailed"
+                      className="w-full h-full object-contain"
                     />
-
-                    {/* Dynamic Platforms */}
-                    {currentLocation.platforms.map((plat) => {
-                      const isShelter = plat.type === 'shelter';
-                      const isMetal = plat.type === 'metal';
-                      const isWall = plat.type === 'wall';
-                      return (
-                        <rect
-                          key={plat.id}
-                          x={plat.x}
-                          y={plat.y}
-                          width={plat.w}
-                          height={plat.h}
-                          fill={
-                            isShelter
-                              ? 'rgba(34, 211, 238, 0.22)'
-                              : isMetal
-                              ? 'rgba(56, 189, 248, 0.22)'
-                              : isWall
-                              ? 'rgba(120, 113, 108, 0.35)'
-                              : 'rgba(245, 158, 11, 0.2)'
-                          }
-                          stroke={
-                            isShelter
-                              ? '#22d3ee'
-                              : isMetal
-                              ? '#38bdf8'
-                              : isWall
-                              ? '#78716c'
-                              : '#d97706'
-                          }
-                          strokeWidth="1.5"
-                        />
-                      );
-                    })}
-
-                    {/* Dynamic Climbing Poles */}
-                    {currentLocation.poles.map((pole) => (
-                      <line
-                        key={pole.id}
-                        x1={pole.x}
-                        y1={pole.yMin}
-                        x2={pole.x}
-                        y2={pole.yMax}
-                        stroke="#94a3b8"
-                        strokeWidth="2.5"
-                        strokeDasharray="4 3"
-                      />
-                    ))}
-
-                    {/* Lizard Den Zone if present */}
-                    {currentLocation.lizardDen && (
-                      <g>
-                        <rect
-                          x={currentLocation.lizardDen.x}
-                          y={currentLocation.lizardDen.y}
-                          width={currentLocation.lizardDen.w}
-                          height={currentLocation.lizardDen.h}
-                          fill="rgba(236, 72, 153, 0.16)"
-                          stroke="#ec4899"
-                          strokeWidth="1.5"
-                          strokeDasharray="4 2"
-                        />
-                        <text
-                          x={currentLocation.lizardDen.x + currentLocation.lizardDen.w / 2}
-                          y={currentLocation.lizardDen.y - 6}
-                          fill="#f472b6"
-                          fontSize="11"
-                          fontWeight="bold"
-                          textAnchor="middle"
-                        >
-                          ЛІГВО ЯЩЕРІВ
-                        </text>
-                      </g>
-                    )}
-
-                    {/* Dynamic Transit Pipes & Local Shortcuts */}
-                    {currentLocation.transitPipes.map((pipe) => {
-                      const strokeColor = pipe.isShelterPipe
-                        ? '#22d3ee'
-                        : pipe.isDenPipe
-                        ? '#ec4899'
-                        : pipe.targetLocationId
-                        ? '#22c55e'
-                        : '#fbbf24';
-                      const labelText = pipe.label || (pipe.isShelterPipe ? 'УБЕРЖКА' : pipe.targetLocationId ? 'ПЕРЕХІД' : 'ТУНЕЛЬ');
-                      const clampedLabelX = Math.max(60, Math.min((currentLocation.width || 1000) - 60, pipe.startX));
-                      const clampedLabelY = Math.max(16, pipe.startY - 12);
-                      return (
-                        <g key={pipe.id}>
-                          <line
-                            x1={pipe.startX}
-                            y1={pipe.startY}
-                            x2={pipe.endX}
-                            y2={pipe.endY}
-                            stroke={strokeColor}
-                            strokeWidth="2"
-                            strokeDasharray="4 4"
-                            opacity="0.7"
-                          />
-                          <circle
-                            cx={pipe.startX}
-                            cy={pipe.startY}
-                            r="7"
-                            fill="rgba(0,0,0,0.8)"
-                            stroke={strokeColor}
-                            strokeWidth="2"
-                          />
-                          <circle
-                            cx={pipe.endX}
-                            cy={pipe.endY}
-                            r="4"
-                            fill={strokeColor}
-                            opacity="0.65"
-                          />
-                          <text
-                            x={clampedLabelX}
-                            y={clampedLabelY}
-                            fill={strokeColor}
-                            fontSize="11"
-                            fontWeight="bold"
-                            textAnchor="middle"
-                          >
-                            {labelText}
-                          </text>
-                        </g>
-                      );
-                    })}
-
-                    {/* NPC / Lizards Radar Positions */}
-                    {telemetry.roomLizards.map((lizPos) => (
-                      <g key={lizPos.id}>
-                        <circle cx={lizPos.x} cy={lizPos.y} r="10" fill="#ec4899" stroke="#ffffff" strokeWidth="2" />
-                        <text x={lizPos.x} y={lizPos.y - 14} fill="#f472b6" fontSize="12" fontWeight="bold" textAnchor="middle">
-                          ЯЩІР
-                        </text>
-                      </g>
-                    ))}
-
-                    {/* Live Player Position Marker */}
-                    <circle cx={telemetry.x} cy={telemetry.y} r="13" fill="#facc15" stroke="#ffffff" strokeWidth="3" className="animate-pulse" />
-                    <circle cx={telemetry.x} cy={telemetry.y} r="22" fill="none" stroke="#facc15" strokeWidth="1.5" opacity="0.6" />
-                    <text x={telemetry.x} y={telemetry.y - 18} fill="#facc15" fontSize="14" fontWeight="bold" textAnchor="middle">
-                      ВИ (СЛИМАКОКІТ)
-                    </text>
-                  </svg>
-                </div>
-
-                {/* Map Footer Legend */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800 text-[10px] text-zinc-400">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span className="flex items-center gap-1 text-amber-300">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />
-                      Ви ({Math.round(telemetry.x)}, {Math.round(telemetry.y)})
-                    </span>
-                    <span className="flex items-center gap-1 text-pink-300">
-                      <span className="w-2.5 h-2.5 rounded-full bg-pink-500 inline-block" />
-                      Ящірів: {telemetry.roomLizards.length}
-                    </span>
-                    <span className="flex items-center gap-1 text-sky-300">
-                      <span className="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block shadow-sm" />
-                      Ягід: {telemetry.berriesCount}
-                    </span>
-                    <span className="flex items-center gap-1 text-indigo-300">
-                      🦇 Кажанів: {telemetry.batfliesCount}
-                    </span>
-                    <span className="flex items-center gap-1 text-cyan-200">
-                      🦪 Перлин: {telemetry.pearlsCount} (у сховищі: {playerSave.shelterPearls?.length ?? 0})
-                    </span>
-                    <span className="flex items-center gap-1 text-amber-400">
-                      <CircleDot className="w-3 h-3 text-amber-400" />
-                      Їжа: {foodCount} / {charConfig.maxFood}
-                    </span>
                   </div>
 
-                  <button
-                    onClick={() => setShowMapOverlay(false)}
-                    className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 text-black font-bold text-[9px] cursor-pointer"
-                  >
-                    ЗАКРИТИ [X]
-                  </button>
-                </div>
-              </motion.div>
-            )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800 text-[10px] text-zinc-400">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="flex items-center gap-1 text-amber-300">
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />
+                        Слимакокотів: {curSlugcats.length}
+                      </span>
+                      <span className="flex items-center gap-1 text-pink-300">
+                        <span className="w-2.5 h-2.5 rounded-full bg-pink-500 inline-block" />
+                        Ящерів: {curLizards.length}
+                      </span>
+                      <span className="flex items-center gap-1 text-sky-300">
+                        <span className="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block shadow-sm" />
+                        Ягід: {curItems.filter(i => i.type === 'berry').length}
+                      </span>
+                    </div>
+
+                    <button
+                      onClick={() => setShowMapOverlay(false)}
+                      className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 text-black font-bold text-[9px] cursor-pointer"
+                    >
+                      ЗАКРИТИ [X]
+                    </button>
+                  </div>
+                </motion.div>
+              );
+            })()}
           </AnimatePresence>
 
           {/* Intro notice */}
@@ -8530,7 +8855,7 @@ export default function OutskirtsLocation({
         </div>
       </div>
 
-      {/* ERGONOMIC DUAL-PAD SCREEN CONTROLS SECTION (RESPONSIVE, NEVER CLIPS OFF-SCREEN) */}
+      {/* ERGONOMIC DUAL-PAD SCREEN CONTROLS OVERLAY (FIXED BOTTOM OVERLAY - ZERO VIEWPORT SHIFT) */}
       <AnimatePresence>
         {showTouchControls && (
           <motion.div
@@ -8538,13 +8863,13 @@ export default function OutskirtsLocation({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 15 }}
             transition={{ duration: 0.15 }}
-            style={{ touchAction: 'none', paddingBottom: 'max(0.6rem, env(safe-area-inset-bottom, 0.6rem))' }}
-            className="w-full max-w-5xl mx-auto shrink-0 flex items-end justify-between gap-1.5 sm:gap-4 px-2 sm:px-6 pt-1 z-40 select-none pointer-events-none touch-none"
+            style={{ touchAction: 'none', paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom, 0.5rem))' }}
+            className="absolute bottom-0 inset-x-0 w-full max-w-6xl mx-auto flex items-end justify-between gap-2 sm:gap-4 px-2 sm:px-6 pt-1 z-40 select-none pointer-events-none touch-none"
           >
-            {/* LEFT COMPARTMENT: HORIZONTAL NAVIGATION PAD */}
+            {/* LEFT COMPARTMENT: LARGE THUMB HORIZONTAL PAD */}
             <div 
               style={{ touchAction: 'none' }}
-              className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 pointer-events-auto bg-black/75 backdrop-blur-md p-1.5 sm:p-2.5 rounded-2xl sm:rounded-3xl border border-zinc-700/80 shadow-2xl touch-none select-none"
+              className="flex items-center gap-2 sm:gap-3 shrink-0 pointer-events-auto bg-black/55 backdrop-blur-md p-1.5 sm:p-2.5 rounded-2xl sm:rounded-3xl border border-zinc-700/75 shadow-2xl touch-none select-none"
             >
               {/* MOVE LEFT BUTTON */}
               <button
@@ -8554,17 +8879,17 @@ export default function OutskirtsLocation({
                 {...getContinuousTouchHandlers('left')}
                 className={`${
                   buttonScale === 'large' 
-                    ? 'w-13 h-13 sm:w-18 sm:h-18' 
-                    : 'w-11 h-11 sm:w-15 sm:h-15'
-                } rounded-xl sm:rounded-2xl border-2 flex flex-col items-center justify-center text-white select-none shadow-xl cursor-pointer transition-all duration-75 touch-none ${
+                    ? 'w-[66px] h-[66px] min-[400px]:w-[74px] min-[400px]:h-[74px] sm:w-22 sm:h-22' 
+                    : 'w-[58px] h-[58px] min-[400px]:w-[64px] min-[400px]:h-[64px] sm:w-18 sm:h-18'
+                } rounded-2xl border-2 flex flex-col items-center justify-center text-white select-none shadow-xl cursor-pointer transition-all duration-75 touch-none ${
                   controls.left
-                    ? 'bg-amber-500/40 border-amber-400 scale-95 shadow-[0_0_15px_rgba(245,158,11,0.5)]'
-                    : 'bg-zinc-950/90 hover:bg-zinc-900 border-zinc-700 hover:border-amber-500/80'
+                    ? 'bg-amber-500/45 border-amber-400 scale-95 shadow-[0_0_18px_rgba(245,158,11,0.55)]'
+                    : 'bg-zinc-950/85 hover:bg-zinc-900 border-zinc-600/90 hover:border-amber-500/80'
                 } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                 title="Рух вліво (A / ←)"
               >
-                <span className="text-xl sm:text-3xl font-black leading-none">←</span>
-                <span className="text-[7px] sm:text-[8px] font-mono font-bold text-zinc-400 mt-0.5">ВЛІВО</span>
+                <span className="text-2xl min-[400px]:text-3xl sm:text-4xl font-black leading-none">←</span>
+                <span className="text-[8px] sm:text-[9px] font-mono font-bold text-zinc-300 mt-0.5">ВЛІВО</span>
               </button>
 
               {/* MOVE RIGHT BUTTON */}
@@ -8575,28 +8900,28 @@ export default function OutskirtsLocation({
                 {...getContinuousTouchHandlers('right')}
                 className={`${
                   buttonScale === 'large' 
-                    ? 'w-13 h-13 sm:w-18 sm:h-18' 
-                    : 'w-11 h-11 sm:w-15 sm:h-15'
-                } rounded-xl sm:rounded-2xl border-2 flex flex-col items-center justify-center text-white select-none shadow-xl cursor-pointer transition-all duration-75 touch-none ${
+                    ? 'w-[66px] h-[66px] min-[400px]:w-[74px] min-[400px]:h-[74px] sm:w-22 sm:h-22' 
+                    : 'w-[58px] h-[58px] min-[400px]:w-[64px] min-[400px]:h-[64px] sm:w-18 sm:h-18'
+                } rounded-2xl border-2 flex flex-col items-center justify-center text-white select-none shadow-xl cursor-pointer transition-all duration-75 touch-none ${
                   controls.right
-                    ? 'bg-amber-500/40 border-amber-400 scale-95 shadow-[0_0_15px_rgba(245,158,11,0.5)]'
-                    : 'bg-zinc-950/90 hover:bg-zinc-900 border-zinc-700 hover:border-amber-500/80'
+                    ? 'bg-amber-500/45 border-amber-400 scale-95 shadow-[0_0_18px_rgba(245,158,11,0.55)]'
+                    : 'bg-zinc-950/85 hover:bg-zinc-900 border-zinc-600/90 hover:border-amber-500/80'
                 } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                 title="Рух вправо (D / →)"
               >
-                <span className="text-xl sm:text-3xl font-black leading-none">→</span>
-                <span className="text-[7px] sm:text-[8px] font-mono font-bold text-zinc-400 mt-0.5">ВПРАВО</span>
+                <span className="text-2xl min-[400px]:text-3xl sm:text-4xl font-black leading-none">→</span>
+                <span className="text-[8px] sm:text-[9px] font-mono font-bold text-zinc-300 mt-0.5">ВПРАВО</span>
               </button>
             </div>
 
-            {/* RIGHT COMPARTMENT: CONTEXTUAL STRIP + FIXED-WIDTH 2-TIER ACTION PAD */}
-            <div className="flex flex-col items-end gap-1.5 min-w-0 shrink-0 pointer-events-none">
-              {/* CONTEXTUAL ROW (EAT / PIGGYBACK) — stays neatly stacked above without widening the pad */}
+            {/* RIGHT COMPARTMENT: CONTEXTUAL STRIP + LARGE 2-TIER ACTION PAD */}
+            <div className="relative flex flex-col items-end gap-1.5 min-w-0 shrink-0 pointer-events-none">
+              {/* CONTEXTUAL ROW (EAT / PIGGYBACK) — positioned above without shifting viewport */}
               {((!safariMode && (heldItemType === 'berry' || heldItemType === 'batfly' || telemetry.heldItem === 'berry' || telemetry.heldItem === 'batfly' || carriedPlayerId || nearbyPickupCandidate)) ||
                 (safariMode && safariPossessing && safariSelected?.type === 'slugcat' && (safariTargetInfo?.heldItem === 'berry' || safariTargetInfo?.heldItem === 'batfly'))) && (
                 <div
                   style={{ touchAction: 'none' }}
-                  className="flex items-center justify-end gap-1.5 pointer-events-auto bg-black/75 backdrop-blur-md p-1 rounded-2xl border border-zinc-800/90 shadow-xl touch-none"
+                  className="flex items-center justify-end gap-1.5 pointer-events-auto bg-black/65 backdrop-blur-md p-1.5 rounded-2xl border border-zinc-700/85 shadow-xl touch-none"
                 >
                   {((!safariMode && (heldItemType === 'berry' || heldItemType === 'batfly' || telemetry.heldItem === 'berry' || telemetry.heldItem === 'batfly')) ||
                     (safariMode && safariPossessing && safariSelected?.type === 'slugcat' && (safariTargetInfo?.heldItem === 'berry' || safariTargetInfo?.heldItem === 'batfly'))) && (
@@ -8605,17 +8930,17 @@ export default function OutskirtsLocation({
                       type="button"
                       style={{ touchAction: 'none' }}
                       {...getActionTouchHandlers(triggerEatRef)}
-                      className={`h-9 sm:h-11 px-2.5 sm:px-3 rounded-xl border-2 flex items-center gap-1.5 font-mono font-bold active:scale-90 select-none shadow-lg cursor-pointer transition-all touch-none ${
+                      className={`h-10 sm:h-12 px-3 sm:px-4 rounded-xl border-2 flex items-center gap-1.5 font-mono font-bold active:scale-90 select-none shadow-lg cursor-pointer transition-all touch-none ${
                         isEating 
                           ? 'bg-amber-400 text-black border-amber-300 animate-pulse shadow-[0_0_16px_rgba(245,158,11,0.8)]' 
                           : 'bg-sky-950/95 hover:bg-sky-900 border-sky-400 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
                       } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                       title="З'їсти ягоду або муху-кажана (заповнює 1 ячейку їжі)"
                     >
-                      <div className="w-3 h-3 rounded-full border-2 border-current flex items-center justify-center shrink-0">
-                        <div className="w-1 h-1 rounded-full bg-current" />
+                      <div className="w-3.5 h-3.5 rounded-full border-2 border-current flex items-center justify-center shrink-0">
+                        <div className="w-1.5 h-1.5 rounded-full bg-current" />
                       </div>
-                      <span className="text-[9px] sm:text-[10px] tracking-tight whitespace-nowrap">
+                      <span className="text-[10px] sm:text-xs tracking-tight whitespace-nowrap">
                         {isEating ? 'ЇСТЬ...' : 'ЇСТИ'}
                       </span>
                     </button>
@@ -8627,15 +8952,15 @@ export default function OutskirtsLocation({
                       type="button"
                       style={{ touchAction: 'none' }}
                       {...getActionTouchHandlers(triggerPiggybackRef)}
-                      className={`h-9 sm:h-11 px-2.5 sm:px-3 rounded-xl border-2 flex items-center gap-1 font-mono font-bold active:scale-90 select-none shadow-lg cursor-pointer transition-all touch-none ${
+                      className={`h-10 sm:h-12 px-3 sm:px-4 rounded-xl border-2 flex items-center gap-1.5 font-mono font-bold active:scale-90 select-none shadow-lg cursor-pointer transition-all touch-none ${
                         carriedPlayerId
                           ? 'bg-purple-950/95 border-purple-400 text-purple-200 animate-pulse shadow-[0_0_14px_rgba(168,85,247,0.4)]'
                           : 'bg-indigo-950/95 hover:bg-indigo-900 border-indigo-400 text-indigo-200 shadow-[0_0_12px_rgba(129,140,248,0.3)]'
                       }`}
                       title={carriedPlayerId ? 'Скинути гравця зі спини (G)' : 'Взяти гравця на спину (G)'}
                     >
-                      <User className="w-3 h-3 shrink-0" />
-                      <span className="text-[9px] sm:text-[10px] tracking-tight whitespace-nowrap">
+                      <User className="w-3.5 h-3.5 shrink-0" />
+                      <span className="text-[10px] sm:text-xs tracking-tight whitespace-nowrap">
                         {carriedPlayerId ? 'СКИНУТИ' : 'НА СПИНУ'}
                       </span>
                     </button>
@@ -8643,13 +8968,13 @@ export default function OutskirtsLocation({
                 </div>
               )}
 
-              {/* CORE 2-TIER ACTION CLUSTER (STRICT 3-COLUMN WIDTH) */}
+              {/* CORE 2-TIER ACTION CLUSTER */}
               <div 
                 style={{ touchAction: 'none' }}
-                className="flex flex-col items-end gap-1.5 sm:gap-2 pointer-events-auto bg-black/75 backdrop-blur-md p-1.5 sm:p-2.5 rounded-2xl sm:rounded-3xl border border-zinc-800/90 shadow-2xl touch-none select-none"
+                className="flex flex-col items-end gap-2 pointer-events-auto bg-black/55 backdrop-blur-md p-1.5 sm:p-2.5 rounded-2xl sm:rounded-3xl border border-zinc-700/75 shadow-2xl touch-none select-none"
               >
-                {/* UPPER TIER: GRAB, THROW, CLIMB UP */}
-                <div className="flex items-center gap-1.5 sm:gap-2">
+                {/* UPPER TIER: GRAB/BITE, THROW, CLIMB UP */}
+                <div className="flex items-center gap-1.5 sm:gap-2.5">
                   {/* ITEM GRAB / DROP / BITE BUTTON */}
                   <button
                     id="touch-ctrl-grab"
@@ -8657,18 +8982,20 @@ export default function OutskirtsLocation({
                     style={{ touchAction: 'none' }}
                     {...getActionTouchHandlers(triggerGrabRef)}
                     className={`${
-                      buttonScale === 'large' ? 'w-12 h-11 sm:w-15 sm:h-14' : 'w-10.5 h-10 sm:w-14 sm:h-13'
+                      buttonScale === 'large'
+                        ? 'w-[56px] h-[54px] min-[400px]:w-[62px] min-[400px]:h-[60px] sm:w-[70px] sm:h-16'
+                        : 'w-[50px] h-[48px] min-[400px]:w-[56px] min-[400px]:h-[54px] sm:w-16 sm:h-14'
                     } rounded-xl sm:rounded-2xl border-2 flex flex-col items-center justify-center font-mono font-bold active:scale-90 select-none shadow-xl cursor-pointer transition-all touch-none ${
                       safariMode && safariPossessing && safariSelected?.type === 'lizard'
                         ? 'bg-pink-950/90 border-pink-500 text-pink-200 shadow-[0_0_12px_rgba(236,72,153,0.4)]'
                         : ((!safariMode && (heldItemType || telemetry.heldItem)) || (safariMode && safariPossessing && safariTargetInfo?.heldItem))
                         ? 'bg-amber-950/85 border-amber-500 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.3)]' 
-                        : 'bg-zinc-950/90 hover:bg-zinc-900 border-cyan-700/80 text-cyan-300'
+                        : 'bg-zinc-950/85 hover:bg-zinc-900 border-cyan-600/85 text-cyan-300'
                     } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                     title={safariMode && safariPossessing && safariSelected?.type === 'lizard' ? t(lang, 'safariBiteHint') : 'Підібрати / Покласти (Z або E)'}
                   >
-                    <CircleDot className="w-3.5 h-3.5 sm:w-4 sm:h-4 mb-0.5" />
-                    <span className="text-[7px] sm:text-[8px] tracking-tight leading-none">
+                    <CircleDot className="w-4 h-4 sm:w-5 sm:h-5 mb-0.5" />
+                    <span className="text-[8px] sm:text-[9px] tracking-tight leading-none">
                       {safariMode && safariPossessing && safariSelected?.type === 'lizard'
                         ? 'УКУС'
                         : ((!safariMode && (heldItemType || telemetry.heldItem)) || (safariMode && safariPossessing && safariTargetInfo?.heldItem))
@@ -8684,16 +9011,18 @@ export default function OutskirtsLocation({
                     style={{ touchAction: 'none' }}
                     {...getActionTouchHandlers(triggerThrowRef)}
                     className={`${
-                      buttonScale === 'large' ? 'w-12 h-11 sm:w-15 sm:h-14' : 'w-10.5 h-10 sm:w-14 sm:h-13'
+                      buttonScale === 'large'
+                        ? 'w-[56px] h-[54px] min-[400px]:w-[62px] min-[400px]:h-[60px] sm:w-[70px] sm:h-16'
+                        : 'w-[50px] h-[48px] min-[400px]:w-[56px] min-[400px]:h-[54px] sm:w-16 sm:h-14'
                     } rounded-xl sm:rounded-2xl border-2 flex flex-col items-center justify-center font-mono font-bold active:scale-90 select-none shadow-xl cursor-pointer transition-all touch-none ${
                       ((!safariMode && (heldItemType || telemetry.heldItem)) || (safariMode && safariPossessing && safariTargetInfo?.heldItem))
                         ? 'bg-red-950/90 border-red-500 text-red-300 animate-pulse shadow-[0_0_15px_rgba(239,68,68,0.5)]' 
-                        : 'bg-zinc-950/50 border-zinc-800 text-zinc-600 opacity-40'
+                        : 'bg-zinc-950/55 border-zinc-800 text-zinc-600 opacity-45'
                     }`}
                     title="Кинути предмет (X або Q)"
                   >
-                    <Crosshair className="w-3.5 h-3.5 sm:w-4 sm:h-4 mb-0.5 text-red-400" />
-                    <span className="text-[7px] sm:text-[8px] tracking-wider text-red-300 leading-none">КИД</span>
+                    <Crosshair className="w-4 h-4 sm:w-5 sm:h-5 mb-0.5 text-red-400" />
+                    <span className="text-[8px] sm:text-[9px] tracking-wider text-red-300 leading-none">КИД</span>
                   </button>
 
                   {/* CLIMB UP BUTTON */}
@@ -8703,21 +9032,23 @@ export default function OutskirtsLocation({
                     style={{ touchAction: 'none' }}
                     {...getContinuousTouchHandlers('up')}
                     className={`${
-                      buttonScale === 'large' ? 'w-12 h-11 sm:w-15 sm:h-14' : 'w-10.5 h-10 sm:w-14 sm:h-13'
+                      buttonScale === 'large'
+                        ? 'w-[56px] h-[54px] min-[400px]:w-[62px] min-[400px]:h-[60px] sm:w-[70px] sm:h-16'
+                        : 'w-[50px] h-[48px] min-[400px]:w-[56px] min-[400px]:h-[54px] sm:w-16 sm:h-14'
                     } rounded-xl sm:rounded-2xl border-2 flex flex-col items-center justify-center text-white select-none shadow-xl cursor-pointer transition-all duration-75 touch-none ${
                       controls.up
-                        ? 'bg-amber-500/40 border-amber-400 scale-95 shadow-[0_0_15px_rgba(245,158,11,0.5)]'
-                        : 'bg-zinc-950/90 hover:bg-zinc-900 border-zinc-700 hover:border-amber-500/80'
+                        ? 'bg-amber-500/45 border-amber-400 scale-95 shadow-[0_0_15px_rgba(245,158,11,0.5)]'
+                        : 'bg-zinc-950/85 hover:bg-zinc-900 border-zinc-600/90 hover:border-amber-500/80'
                     } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                     title="Піднятися вгору / Схопитися за шест (W / ↑)"
                   >
-                    <span className="text-lg sm:text-2xl font-black leading-none">↑</span>
-                    <span className="text-[7px] sm:text-[8px] font-mono font-bold text-zinc-400">ВГОРУ</span>
+                    <span className="text-xl sm:text-2xl font-black leading-none">↑</span>
+                    <span className="text-[8px] sm:text-[9px] font-mono font-bold text-zinc-300">ВГОРУ</span>
                   </button>
                 </div>
 
-                {/* LOWER TIER: CLIMB DOWN / CROUCH + JUMP PAD */}
-                <div className="flex items-center gap-1.5 sm:gap-2 w-full">
+                {/* LOWER TIER: CLIMB DOWN / CROUCH + WIDE JUMP PAD */}
+                <div className="flex items-center gap-1.5 sm:gap-2.5 w-full">
                   {/* CLIMB DOWN / CROUCH BUTTON */}
                   <button
                     id="touch-ctrl-down"
@@ -8725,19 +9056,21 @@ export default function OutskirtsLocation({
                     style={{ touchAction: 'none' }}
                     {...getContinuousTouchHandlers('down')}
                     className={`${
-                      buttonScale === 'large' ? 'w-12 h-11 sm:w-15 sm:h-14' : 'w-10.5 h-10 sm:w-14 sm:h-13'
+                      buttonScale === 'large'
+                        ? 'w-[56px] h-[54px] min-[400px]:w-[62px] min-[400px]:h-[60px] sm:w-[70px] sm:h-16'
+                        : 'w-[50px] h-[48px] min-[400px]:w-[56px] min-[400px]:h-[54px] sm:w-16 sm:h-14'
                     } shrink-0 rounded-xl sm:rounded-2xl border-2 flex flex-col items-center justify-center text-white select-none shadow-xl cursor-pointer transition-all duration-75 touch-none ${
                       controls.down
-                        ? 'bg-amber-500/40 border-amber-400 scale-95 shadow-[0_0_15px_rgba(245,158,11,0.5)]'
-                        : 'bg-zinc-950/90 hover:bg-zinc-900 border-zinc-700 hover:border-amber-500/80'
+                        ? 'bg-amber-500/45 border-amber-400 scale-95 shadow-[0_0_15px_rgba(245,158,11,0.5)]'
+                        : 'bg-zinc-950/85 hover:bg-zinc-900 border-zinc-600/90 hover:border-amber-500/80'
                     } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                     title="Спуститися вниз / Присісти (S / ↓)"
                   >
-                    <span className="text-lg sm:text-2xl font-black leading-none">↓</span>
-                    <span className="text-[7px] sm:text-[8px] font-mono font-bold text-zinc-400">ВНИЗ</span>
+                    <span className="text-xl sm:text-2xl font-black leading-none">↓</span>
+                    <span className="text-[8px] sm:text-[9px] font-mono font-bold text-zinc-300">ВНИЗ</span>
                   </button>
 
-                  {/* PRIMARY JUMP ACTION BUTTON (matches width of remaining 2 columns) */}
+                  {/* PRIMARY JUMP ACTION BUTTON */}
                   <button
                     id="touch-ctrl-jump"
                     type="button"
@@ -8745,16 +9078,16 @@ export default function OutskirtsLocation({
                     {...getContinuousTouchHandlers('jump')}
                     className={`flex-1 ${
                       buttonScale === 'large'
-                        ? 'h-11 sm:h-14 min-w-[6.375rem] sm:min-w-[8rem]'
-                        : 'h-10 sm:h-13 min-w-[5.6rem] sm:min-w-[7.5rem]'
-                    } rounded-xl sm:rounded-2xl border-2 flex items-center justify-center gap-1.5 select-none cursor-pointer transition-all duration-75 font-mono tracking-wider text-[11px] sm:text-sm font-bold touch-none ${
+                        ? 'h-[54px] min-[400px]:h-[60px] sm:h-16 min-w-[7.25rem] min-[400px]:min-w-[8.125rem] sm:min-w-[9.375rem]'
+                        : 'h-[48px] min-[400px]:h-[54px] sm:h-14 min-w-[6.6rem] min-[400px]:min-w-[7.4rem] sm:min-w-[8.5rem]'
+                    } rounded-xl sm:rounded-2xl border-2 flex items-center justify-center gap-1.5 select-none cursor-pointer transition-all duration-75 font-mono tracking-wider text-xs sm:text-sm font-bold touch-none ${
                       controls.jump
                         ? 'bg-amber-400 text-black border-amber-300 scale-95 shadow-[0_0_25px_rgba(245,158,11,0.8)]'
-                        : 'bg-gradient-to-r from-amber-950/90 via-amber-900/80 to-amber-950/90 hover:from-amber-900 hover:to-amber-950 border-amber-500 text-amber-300 shadow-[0_0_20px_rgba(245,158,11,0.35)]'
+                        : 'bg-gradient-to-r from-amber-950/90 via-amber-900/85 to-amber-950/90 hover:from-amber-900 hover:to-amber-950 border-amber-500 text-amber-300 shadow-[0_0_20px_rgba(245,158,11,0.35)]'
                     } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                     title="Стрибок (Пробіл або Z)"
                   >
-                    <span className="text-sm sm:text-lg leading-none">▲</span>
+                    <span className="text-base sm:text-lg leading-none">▲</span>
                     <span>ПРИЖОК</span>
                   </button>
                 </div>
@@ -9036,204 +9369,366 @@ export default function OutskirtsLocation({
         )}
       </AnimatePresence>
 
-      {/* ---------------- SAFARI MINIMALIST WORLD MINI-MAP MODAL ---------------- */}
+      {/* ---------------- SAFARI WORLD & ROOM MINI-MAP MODAL ---------------- */}
       <AnimatePresence>
-        {safariMode && showSafariWorldMap && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setShowSafariWorldMap(false)}
-            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 select-none"
-          >
+        {safariMode && showSafariWorldMap && (() => {
+          const targetRoomId = inspectedRoomId || currentLocation.id;
+          const activeDetailLoc =
+            targetRoomId === currentLocation.id
+              ? currentLocation
+              : getLocationById(targetRoomId) || currentLocation;
+          const detailSnap = safariWorldSnapshot[activeDetailLoc.id];
+          const detailLizards = detailSnap?.lizards || [];
+          const detailSlugcats = detailSnap?.slugcats || [];
+          const detailItems = detailSnap?.items || [];
+
+          return (
             <motion.div
-              initial={{ scale: 0.95, y: 12 }}
-              animate={{ scale: 1, y: 0 }}
-              exit={{ scale: 0.95, y: 12 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-4xl bg-[#07090d] border border-emerald-500/45 rounded-2xl p-4 sm:p-5 shadow-2xl flex flex-col gap-3 font-mono text-left max-h-[90vh] overflow-hidden"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowSafariWorldMap(false)}
+              className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-5 select-none"
             >
-              {/* Header */}
-              <div className="flex items-center justify-between border-b border-zinc-800/80 pb-2.5 gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-950/70 border border-emerald-500/50 flex items-center justify-center shrink-0">
-                    <Compass className="w-4 h-4 text-emerald-400" />
+              <motion.div
+                initial={{ scale: 0.95, y: 12 }}
+                animate={{ scale: 1, y: 0 }}
+                exit={{ scale: 0.95, y: 12 }}
+                onClick={(e) => e.stopPropagation()}
+                className={`w-full max-w-5xl bg-[#07090d] rounded-2xl p-3 sm:p-5 shadow-2xl flex flex-col gap-3 font-mono text-left max-h-[92vh] overflow-hidden border ${
+                  safariMode ? 'border-emerald-500/45' : 'border-amber-500/45'
+                }`}
+              >
+                {/* Header + View Switcher */}
+                <div className="flex flex-wrap items-center justify-between border-b border-zinc-800/80 pb-2.5 gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                      safariMode ? 'bg-emerald-950/70 border-emerald-500/50' : 'bg-amber-950/70 border-amber-500/50'
+                    }`}>
+                      <Compass className={`w-4 h-4 ${safariMode ? 'text-emerald-400' : 'text-amber-400'}`} />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className={`text-xs sm:text-sm font-bold tracking-wider truncate ${
+                        safariMode ? 'text-emerald-300' : 'text-amber-300'
+                      }`}>
+                        {t(lang, 'safariWorldMapTitle')}
+                      </h2>
+                      <p className="text-[10px] text-zinc-400 font-sans truncate">
+                        {safariMode ? t(lang, 'safariWorldMapDesc') : t(lang, 'worldMapNormalHint')}
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <h2 className="text-xs sm:text-sm font-bold text-emerald-300 tracking-wider truncate">
-                      {t(lang, 'safariWorldMapTitle')}
-                    </h2>
-                    <p className="text-[10px] text-zinc-400 font-sans truncate">
-                      {t(lang, 'safariWorldMapDesc')}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowSafariWorldMap(false)}
-                  className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-white cursor-pointer shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
 
-              {/* Minimalist Schematic Graph Canvas */}
-              <div className="relative w-full aspect-[1000/560] bg-[#040508] border border-zinc-800/80 rounded-xl overflow-hidden">
-                <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 1000 560" preserveAspectRatio="none">
-                  {/* Subtle blueprint grid */}
-                  <defs>
-                    <pattern id="safari-mini-grid" width="50" height="50" patternUnits="userSpaceOnUse">
-                      <path d="M 50 0 L 0 0 0 50" fill="none" stroke="rgba(255,255,255,0.03)" strokeWidth="1" />
-                    </pattern>
-                  </defs>
-                  <rect width="1000" height="560" fill="url(#safari-mini-grid)" />
-
-                  {/* Room pipe connections */}
-                  {safariMapEdges.map((edge) => {
-                    const a = SAFARI_MAP_NODES[edge.from];
-                    const b = SAFARI_MAP_NODES[edge.to];
-                    if (!a || !b) return null;
-                    const touchesCurrent = edge.from === currentLocation.id || edge.to === currentLocation.id;
-                    return (
-                      <line
-                        key={edge.key}
-                        x1={a.x}
-                        y1={a.y}
-                        x2={b.x}
-                        y2={b.y}
-                        stroke={touchesCurrent ? 'rgba(52,211,153,0.65)' : 'rgba(113,113,122,0.45)'}
-                        strokeWidth={touchesCurrent ? 2.5 : 1.5}
-                        strokeDasharray={a.kind !== 'region' || b.kind !== 'region' ? '4 4' : undefined}
-                      />
-                    );
-                  })}
-                </svg>
-
-                {/* Minimalist Room Nodes */}
-                {BUILTIN_LOCATIONS.map((loc) => {
-                  const pos = SAFARI_MAP_NODES[loc.id];
-                  if (!pos) return null;
-                  const isCurrent = loc.id === currentLocation.id;
-                  const snap = safariWorldSnapshot[loc.id];
-                  const lizards = snap?.lizards || [];
-                  const slugcats = snap?.slugcats || [];
-                  const hasCombat = lizards.some((l) => !l.dead && (l.hunting || l.grabbing));
-                  const isSmall = pos.kind !== 'region';
-
-                  return (
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
-                      key={loc.id}
+                      type="button"
+                      onClick={() => setWorldMapTab('world')}
+                      className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-all ${
+                        worldMapTab === 'world'
+                          ? safariMode
+                            ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                            : 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {t(lang, 'worldMapTabWorld')}
+                    </button>
+                    <button
                       type="button"
                       onClick={() => {
-                        safariSwitchRoomRef.current?.(loc);
-                        setShowSafariWorldMap(false);
+                        if (!inspectedRoomId) setInspectedRoomId(currentLocation.id);
+                        setWorldMapTab('room');
                       }}
-                      style={{
-                        left: `${(pos.x / 1000) * 100}%`,
-                        top: `${(pos.y / 560) * 100}%`,
-                      }}
-                      className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-lg border transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 text-center px-1.5 py-1 active:scale-95 ${
-                        isSmall ? 'min-w-[58px] sm:min-w-[74px]' : 'min-w-[82px] sm:min-w-[118px]'
-                      } ${
-                        isCurrent
-                          ? 'bg-emerald-950/90 border-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.45)] z-20'
-                          : hasCombat
-                          ? 'bg-pink-950/60 border-pink-500/70 hover:border-pink-400 z-10'
-                          : pos.kind === 'shelter'
-                          ? 'bg-zinc-950/90 border-cyan-800/60 hover:border-cyan-400/80'
-                          : pos.kind === 'den'
-                          ? 'bg-zinc-950/90 border-pink-900/60 hover:border-pink-500/80'
-                          : 'bg-zinc-950/90 border-zinc-700/80 hover:border-emerald-400/70'
+                      className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-all ${
+                        worldMapTab === 'room'
+                          ? safariMode
+                            ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                            : 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-white'
                       }`}
-                      title={loc.name}
                     >
-                      <div className="flex items-center justify-center gap-1 w-full">
-                        <span className={`text-[8px] sm:text-[9px] font-bold tracking-wider ${
-                          isCurrent ? 'text-emerald-300' : pos.kind === 'shelter' ? 'text-cyan-300' : pos.kind === 'den' ? 'text-pink-300' : 'text-zinc-200'
-                        }`}>
-                          {pos.code}
+                      {t(lang, 'worldMapTabRoom')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSafariWorldMap(false)}
+                      className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {worldMapTab === 'world' ? (
+                  <>
+                    {/* Full World Graph with Miniature Room Platforms & Live Positions */}
+                    <div className="relative flex-1 min-h-0 overflow-auto bg-[#040508] border border-zinc-800/80 rounded-xl">
+                      <div className="relative w-full min-w-[780px] aspect-[1160/680]">
+                        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 1160 680" preserveAspectRatio="none">
+                          <defs>
+                            <pattern id="safari-mini-grid" width="58" height="58" patternUnits="userSpaceOnUse">
+                              <path d="M 58 0 L 0 0 0 58" fill="none" stroke="rgba(255,255,255,0.03)" strokeWidth="1" />
+                            </pattern>
+                          </defs>
+                          <rect width="1160" height="680" fill="url(#safari-mini-grid)" />
+
+                          {/* Room pipe connections */}
+                          {safariMapEdges.map((edge) => {
+                            const a = SAFARI_MAP_NODES[edge.from];
+                            const b = SAFARI_MAP_NODES[edge.to];
+                            if (!a || !b) return null;
+                            const touchesCurrent = edge.from === currentLocation.id || edge.to === currentLocation.id;
+                            return (
+                              <line
+                                key={edge.key}
+                                x1={a.x}
+                                y1={a.y}
+                                x2={b.x}
+                                y2={b.y}
+                                stroke={
+                                  touchesCurrent
+                                    ? safariMode
+                                      ? 'rgba(52,211,153,0.75)'
+                                      : 'rgba(251,191,36,0.75)'
+                                    : 'rgba(113,113,122,0.45)'
+                                }
+                                strokeWidth={touchesCurrent ? 2.5 : 1.5}
+                                strokeDasharray={a.kind !== 'region' || b.kind !== 'region' ? '4 4' : undefined}
+                              />
+                            );
+                          })}
+                        </svg>
+
+                        {/* Room Nodes Rendering Miniature Geometry & Live Entity Locations */}
+                        {BUILTIN_LOCATIONS.map((loc) => {
+                          const pos = SAFARI_MAP_NODES[loc.id];
+                          if (!pos) return null;
+                          const isCurrent = loc.id === currentLocation.id;
+                          const isInspected = loc.id === activeDetailLoc.id;
+                          const snap = safariWorldSnapshot[loc.id];
+                          const lizards = snap?.lizards || [];
+                          const slugcats = snap?.slugcats || [];
+                          const roomItems = snap?.items || [];
+                          const hasCombat = lizards.some((l) => !l.dead && (l.hunting || l.grabbing));
+                          const isSmall = pos.kind !== 'region';
+
+                          return (
+                            <button
+                              key={loc.id}
+                              type="button"
+                              onClick={() => {
+                                if (safariMode) {
+                                  safariSwitchRoomRef.current?.(loc);
+                                  setShowSafariWorldMap(false);
+                                } else {
+                                  setInspectedRoomId(loc.id);
+                                  if (isInspected) {
+                                    setWorldMapTab('room');
+                                  }
+                                }
+                              }}
+                              style={{
+                                left: `${(pos.x / 1160) * 100}%`,
+                                top: `${(pos.y / 680) * 100}%`,
+                              }}
+                              className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-lg border transition-all cursor-pointer flex flex-col items-stretch p-1 gap-0.5 active:scale-95 ${
+                                isSmall
+                                  ? 'w-[74px] sm:w-[82px]'
+                                  : pos.isHuge
+                                  ? 'w-[164px] sm:w-[196px] ring-1 ring-amber-400/35'
+                                  : 'w-[106px] sm:w-[122px]'
+                              } ${
+                                isCurrent
+                                  ? safariMode
+                                    ? 'bg-emerald-950/90 border-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.45)] z-20'
+                                    : 'bg-amber-950/90 border-amber-400 shadow-[0_0_18px_rgba(245,158,11,0.45)] z-20'
+                                  : !safariMode && isInspected
+                                  ? 'bg-zinc-900/95 border-sky-400 shadow-[0_0_14px_rgba(56,189,248,0.35)] z-20'
+                                  : hasCombat
+                                  ? 'bg-pink-950/60 border-pink-500/75 hover:border-pink-400 z-10'
+                                  : pos.kind === 'shelter'
+                                  ? 'bg-zinc-950/95 border-cyan-800/60 hover:border-cyan-400/80'
+                                  : pos.kind === 'den'
+                                  ? 'bg-zinc-950/95 border-pink-900/60 hover:border-pink-500/80'
+                                  : pos.isHuge
+                                  ? 'bg-zinc-900/95 border-amber-500/60 hover:border-amber-400 z-10'
+                                  : 'bg-zinc-950/95 border-zinc-700/85 hover:border-zinc-400'
+                              }`}
+                              title={loc.name}
+                            >
+                              {/* Node Title Bar */}
+                              <div className="flex items-center justify-between gap-1 px-0.5 leading-none">
+                                <span className={`text-[8px] font-bold tracking-wider truncate ${
+                                  isCurrent
+                                    ? safariMode ? 'text-emerald-300' : 'text-amber-300'
+                                    : pos.kind === 'shelter'
+                                    ? 'text-cyan-300'
+                                    : pos.kind === 'den'
+                                    ? 'text-pink-300'
+                                    : pos.isHuge
+                                    ? 'text-amber-300'
+                                    : 'text-zinc-200'
+                                }`}>
+                                  {pos.code}
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0 text-[8px]">
+                                  {slugcats.some(s => !s.dead) && (
+                                    <span className="text-yellow-300 font-bold">
+                                      ●{slugcats.filter(s => !s.dead).length}
+                                    </span>
+                                  )}
+                                  {lizards.some(l => !l.dead) && (
+                                    <span className="text-pink-400 font-bold">
+                                      ◆{lizards.filter(l => !l.dead).length}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Miniature Room Platforms & Live Positions */}
+                              <div className={`w-full rounded overflow-hidden bg-black/75 border border-zinc-800/70 ${
+                                isSmall ? 'h-[36px] sm:h-[40px]' : pos.isHuge ? 'h-[58px] sm:h-[68px]' : 'h-[48px] sm:h-[54px]'
+                              }`}>
+                                <RoomMiniMapSvg
+                                  location={loc}
+                                  lizards={lizards}
+                                  slugcats={slugcats}
+                                  items={roomItems}
+                                  cameraBox={isCurrent ? hudCameraBox : null}
+                                  selectedTargetId={safariSelected?.id ?? null}
+                                  variant="compact"
+                                  className="w-full h-full"
+                                />
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Inspected Room Quick Summary Strip */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-950/90 border border-zinc-800/80 text-[10px]">
+                      <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                        <span className="font-bold text-zinc-100 truncate">
+                          {activeDetailLoc.name}
                         </span>
-                        {!isSmall && (
-                          <span className="hidden sm:inline text-[8px] text-zinc-400 truncate max-w-[74px]">
-                            {loc.name.split(' (')[0]}
+                        <span className="text-yellow-300">
+                          Слимакокотів: {detailSlugcats.filter(s => !s.dead).length}
+                        </span>
+                        <span className="text-pink-400">
+                          Ящерів: {detailLizards.filter(l => !l.dead).length}
+                        </span>
+                        <span className="text-sky-300">
+                          Ягід: {detailItems.filter(i => i.type === 'berry').length}
+                        </span>
+                        <span className="text-amber-400">
+                          Списів: {detailItems.filter(i => i.type === 'spear' || i.type === 'explosive_spear').length}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setWorldMapTab('room')}
+                        className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 font-bold cursor-pointer shrink-0"
+                      >
+                        {t(lang, 'worldMapTabRoom')} →
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  /* Detailed Single Room Radar View */
+                  <div className="relative flex-1 min-h-0 flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px]">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-amber-300">{activeDetailLoc.name}</span>
+                        <span className="text-zinc-500">({activeDetailLoc.width}×{activeDetailLoc.height})</span>
+                        {activeDetailLoc.id === currentLocation.id && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/50 text-emerald-300 text-[9px] font-bold">
+                            {t(lang, 'safariLegendActive')}
                           </span>
                         )}
                       </div>
-
-                      {/* Live Creature Dots */}
-                      <div className="flex items-center justify-center flex-wrap gap-1 min-h-[10px]">
-                        {lizards.length === 0 && slugcats.length === 0 ? (
-                          <span className="w-1 h-1 rounded-full bg-zinc-700/70" />
-                        ) : (
-                          <>
-                            {lizards.map((l) => (
-                              <span
-                                key={l.id}
-                                title={t(lang, 'safariLegendLizard')}
-                                className={`w-2 h-2 rounded-full ${
-                                  l.dead
-                                    ? 'bg-zinc-600'
-                                    : l.grabbing
-                                    ? 'bg-red-500 ring-2 ring-red-400/80 animate-ping'
-                                    : l.hunting
-                                    ? 'bg-pink-400 ring-2 ring-pink-400/70 animate-pulse'
-                                    : 'bg-pink-500'
-                                }`}
-                              />
-                            ))}
-                            {slugcats.map((s) => (
-                              <span
-                                key={s.id}
-                                title={s.name}
-                                className={`w-2 h-2 rounded-full border border-black/50 ${
-                                  s.dead
-                                    ? 'bg-zinc-600'
-                                    : s.characterId === 'monk'
-                                    ? 'bg-yellow-300'
-                                    : 'bg-white'
-                                } ${!s.dead && s.stunned ? 'ring-2 ring-amber-400' : ''}`}
-                              />
-                            ))}
-                          </>
+                      <div className="flex items-center gap-2">
+                        {safariMode && activeDetailLoc.id !== currentLocation.id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              safariSwitchRoomRef.current?.(activeDetailLoc);
+                              setShowSafariWorldMap(false);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-black font-bold text-[10px] cursor-pointer"
+                          >
+                            Перейти камерою сюди
+                          </button>
+                        )}
+                        {!customLocation && (
+                          <button
+                            type="button"
+                            onClick={() => setWorldMapTab('world')}
+                            className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-[10px] cursor-pointer"
+                          >
+                            ← {t(lang, 'mapInspectBack')}
+                          </button>
                         )}
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
+                    </div>
 
-              {/* Minimalist Legend Footer */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-400 pt-1">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-pink-500 inline-block" />
-                    {t(lang, 'safariLegendLizard')}
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-white inline-block" />
-                    <span className="w-2.5 h-2.5 rounded-full bg-yellow-300 inline-block -ml-1" />
-                    {t(lang, 'safariLegendSlugcat')}
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-pink-400 ring-2 ring-pink-400/70 inline-block" />
-                    {t(lang, 'safariLegendHunt')}
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-2.5 rounded border border-emerald-400 bg-emerald-950 inline-block" />
-                    {t(lang, 'safariLegendActive')}
-                  </span>
+                    <div className="relative flex-1 min-h-[260px] bg-[#040508] border border-zinc-800 rounded-xl overflow-hidden p-2 flex items-center justify-center">
+                      <RoomMiniMapSvg
+                        location={activeDetailLoc}
+                        lizards={detailLizards}
+                        slugcats={detailSlugcats}
+                        items={detailItems}
+                        cameraBox={activeDetailLoc.id === currentLocation.id ? hudCameraBox : null}
+                        selectedTargetId={safariSelected?.id ?? null}
+                        variant="detailed"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Legend Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-400 pt-1 border-t border-zinc-800/80">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-yellow-300 inline-block ring-1 ring-white/60" />
+                      {t(lang, 'safariLegendSlugcat')}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-pink-500 inline-block" />
+                      {t(lang, 'safariLegendLizard')}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-pink-400 ring-2 ring-pink-400/70 inline-block" />
+                      {t(lang, 'safariLegendHunt')}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-sky-400 inline-block" />
+                      Ягода
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-3 h-0.5 bg-amber-500 inline-block" />
+                      Спис
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className={`w-3 h-2.5 rounded border inline-block ${
+                        safariMode ? 'border-emerald-400 bg-emerald-950' : 'border-amber-400 bg-amber-950'
+                      }`} />
+                      {t(lang, 'safariLegendActive')}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowSafariWorldMap(false)}
+                    className="px-3 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 cursor-pointer"
+                  >
+                    {t(lang, 'closeBtn')}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowSafariWorldMap(false)}
-                  className="px-3 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 cursor-pointer"
-                >
-                  {t(lang, 'closeBtn')}
-                </button>
-              </div>
+              </motion.div>
             </motion.div>
-          </motion.div>
-        )}
+          );
+        })()}
       </AnimatePresence>
 
       {/* IN-GAME SETTINGS MODAL */}

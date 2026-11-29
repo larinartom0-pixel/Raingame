@@ -13,6 +13,30 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '1.9.0',
+    date: '2026-11-29',
+    title: {
+      uk: 'Єдина локація Окраїни, Величезна зала, розумний ШІ та тактична мінікарта для Сафарі',
+      en: 'Unified Outskirts Region, Great Hall, Smarter AI & Safari Tactical Mini-Map',
+    },
+    changes: {
+      uk: [
+        'Усі кімнати обʼєднано в одну цілісну локацію «Окраїни» (19 звʼязаних кімнат: 10 житлових секторів, 6 укриттів і 3 лігва ящерів), включаючи нову величезну кімнату «Велика зала» (SU_H01) та динамічну популяцію від 2 до 6 рожевих ящерів за цикл.',
+        'Суттєво покращено ШІ слимакокотів і ящерів: додано балістичне прицілювання списом із урахуванням гравітації та перевіркою стін, витягування списів із оглушених чи мертвих ящерів для повторного кидка, вихід із укриттів на старті циклу, пошук ягід і повернення в укриття на сон, а також спавн ящерів безпосередньо з їхніх лігв.',
+        'Виправлено пошук шляху ШІ: усунуто застрягання й стрибки біля вихідних труб укриттів та зациклення на високих вертикальних шестах.',
+        'Виправлено тривалість шторму та смертельної зливи наприкінці циклу в режимі Сафарі — цикл більше не перезапускається миттєво з перших крапель дощу.',
+        'Оновлено мінікарту (доступна виключно в режимі Сафарі): кожна кімната на карті світу та компактний HUD-радар у куті екрана тепер відображають реальні платформи, стіни, шест-драбини, труби, лігва, рамку камери, ягоди, списи й точні позиції слимакокотів і ящерів у реальному часі, а також додано вкладку детального огляду кімнати.',
+      ],
+      en: [
+        'Consolidated all rooms into one seamless connected "Outskirts" region (19 linked rooms: 10 habitat sectors, 6 shelters, and 3 lizard dens), including the massive new "Great Hall" (SU_H01) and 2–6 dynamic pink lizards per cycle.',
+        'Overhauled AI Slugcat & Pink Lizard behavior: added gravity-compensated spear throwing with wall line-of-sight checks, pulling stuck spears out of stunned/dead lizards for follow-up throws, full shelter-forage-shelter sleep cycles, and lizards emerging directly from their dens.',
+        'Fixed AI navigation edge cases including jumping endlessly near shelter exit pipes and oscillating on tall vertical poles.',
+        'Fixed Safari mode storm duration so cycles no longer reset immediately as rain begins.',
+        'Upgraded the Safari-exclusive Mini-Map: both the World Map room nodes and the compact on-screen corner radar now render actual room platforms, walls, poles, pipes, dens, camera viewport box, items, and live Slugcat/Lizard coordinates in real time, plus a detailed single-room view tab.',
+      ],
+    },
+  },
+  {
     version: '1.8.0',
     date: '2026-11-24',
     title: {

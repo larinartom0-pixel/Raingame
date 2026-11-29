@@ -1,6 +1,7 @@
 // Authentic Rain World Pink Lizard (Розовий ящер)
 // Graph-based Platform/Pole/Pipe Pathfinding, Quadruped Anatomy, Bite & Drag Mechanics & Authoritative Sync
 import { findNextGraphWaypoint, doesSegmentCrossAnyWall, NavWaypoint } from '../world/navGraph';
+import { findNextRoomTowardDen } from '../world/locations';
 
 export interface LizardLimb {
   x: number;
@@ -207,6 +208,9 @@ export class PinkLizard {
   private cachedTargetY: number = 0;
   private shortcutDecisionCooldown: number = 0;
   private allowShortcutForRoute: boolean = true;
+  private poleDismountCooldown: number = 0;
+  private lastPoleX: number | null = null;
+  private poleStallTimer: number = 0;
 
   // Client-side multiplayer interpolation targets
   private netTargetX: number | null = null;
@@ -656,8 +660,8 @@ export class PinkLizard {
           if (this.state === 'leaving_den') {
             this.state = 'patrol';
             this.patrolTimer = 7.0;
-            this.patrolTargetX = spX ? (spX > 500 ? spX - 240 : spX + 240) : 500;
-            this.patrolTargetY = spY ?? 300;
+            this.patrolTargetX = spX ? (spX > worldW * 0.5 ? spX - 240 : spX + 240) : Math.round(worldW * 0.5);
+            this.patrolTargetY = spY ?? Math.round(worldH * 0.5);
           }
           onLizardChangedRoom?.(targetRoom, spX, spY);
           return;
@@ -687,6 +691,9 @@ export class PinkLizard {
     if (this.pipeCooldown > 0) {
       this.pipeCooldown -= delta;
     }
+    if (this.poleDismountCooldown > 0) {
+      this.poleDismountCooldown = Math.max(0, this.poleDismountCooldown - delta);
+    }
     if (this.shortcutDecisionCooldown > 0) {
       this.shortcutDecisionCooldown -= delta;
     } else {
@@ -701,6 +708,8 @@ export class PinkLizard {
     // Stun Recovery
     if (this.state === 'stunned') {
       this.isClimbing = false;
+      this.patrolTargetPipeId = null;
+      this.activeWaypoint = null;
       this.stunTimer -= delta;
       if (this.stunTimer <= 0) {
         this.stunTimer = 0;
@@ -738,7 +747,15 @@ export class PinkLizard {
       }
     }
 
-    const isInsideDenRoom = platforms.some(p => p.id === 'den-floor' || p.label === 'ДНО ЛІГВА');
+    const isInsideDenRoom =
+      roomKey.startsWith('lizard-den-') ||
+      platforms.some(p => p.id === 'den-floor' || p.label === 'ДНО ЛІГВА');
+    const denPipe = pipes?.find(p => !!p.isDenPipe && !!p.targetLocationId?.startsWith('lizard-den-'));
+    const exitPipe = isInsideDenRoom
+      ? pipes?.find(p => p.id === 'den-exit-pipe' || (p.targetLocationId && !p.targetLocationId.startsWith('lizard-den-') && !p.isShelterPipe))
+      : undefined;
+    const nestX = den ? den.x + den.w / 2 : 430;
+    const nestY = den ? den.y + den.h / 2 : 345;
 
     // Drag prey pinned to lizard's jaws (local player, corpse, or peer/AI slugcat)
     if (this.grabbedTarget === 'player' || this.grabbedTarget === 'corpse') {
@@ -767,10 +784,8 @@ export class PinkLizard {
       }
 
       if (isInsideDenRoom && this.grabbedTarget) {
-        const nestX = 430;
-        const nestY = 380;
         const distToNest = Math.hypot(this.x + this.width / 2 - nestX, this.y + this.height / 2 - nestY);
-        if (distToNest < 48 || (this.x > 360 && this.isGrounded && this.y > 320)) {
+        if (distToNest < 48 || (this.x > 340 && this.isGrounded && this.y > 300)) {
           this.grabbedTarget = null;
           this.grabbedPeerId = null;
           if (player) {
@@ -784,15 +799,14 @@ export class PinkLizard {
           this.biteCooldown = 6.0;
           this.pipeCooldown = 0;
           this.patrolTimer = 6.0;
-          const exitPipe = pipes?.find(p => p.id === 'den-exit-pipe' || (p.targetLocationId && p.targetLocationId !== 'lizard-den-outskirts'));
           this.patrolTargetX = exitPipe ? exitPipe.startX : 115;
           this.patrolTargetY = exitPipe ? exitPipe.startY : 336;
           this.activeWaypoint = null;
           onPreyDepositedInDen?.();
         }
-      } else if (!isInsideDenRoom && den && this.grabbedTarget) {
-        const denPipe = pipes?.find(p => p.targetLocationId === 'lizard-den-outskirts');
-        if (!denPipe) {
+      } else if (!isInsideDenRoom && den && !denPipe && this.grabbedTarget) {
+        const nextHopRoomId = findNextRoomTowardDen(roomKey);
+        if (!nextHopRoomId) {
           const denCx = den.x + den.w / 2;
           const denCy = den.y + den.h / 2;
           const distToDen = Math.hypot(this.x + this.width / 2 - denCx, this.y + this.height / 2 - denCy);
@@ -832,10 +846,8 @@ export class PinkLizard {
         }
 
         if (isInsideDenRoom && this.grabbedTarget) {
-          const nestX = 430;
-          const nestY = 380;
           const distToNest = Math.hypot(this.x + this.width / 2 - nestX, this.y + this.height / 2 - nestY);
-          if (distToNest < 48 || (this.x > 360 && this.isGrounded && this.y > 320)) {
+          if (distToNest < 48 || (this.x > 340 && this.isGrounded && this.y > 300)) {
             this.grabbedTarget = null;
             this.grabbedPeerId = null;
             grabbedPeer.setPosition?.(nestX - 12, nestY - 19, 0, 0);
@@ -844,15 +856,14 @@ export class PinkLizard {
             this.biteCooldown = 6.0;
             this.pipeCooldown = 0;
             this.patrolTimer = 6.0;
-            const exitPipe = pipes?.find(p => p.id === 'den-exit-pipe' || (p.targetLocationId && p.targetLocationId !== 'lizard-den-outskirts'));
             this.patrolTargetX = exitPipe ? exitPipe.startX : 115;
             this.patrolTargetY = exitPipe ? exitPipe.startY : 336;
             this.activeWaypoint = null;
             onPreyDepositedInDen?.();
           }
-        } else if (!isInsideDenRoom && den && this.grabbedTarget) {
-          const denPipe = pipes?.find(p => p.targetLocationId === 'lizard-den-outskirts');
-          if (!denPipe) {
+        } else if (!isInsideDenRoom && den && !denPipe && this.grabbedTarget) {
+          const nextHopRoomId = findNextRoomTowardDen(roomKey);
+          if (!nextHopRoomId) {
             const denCx = den.x + den.w / 2;
             const denCy = den.y + den.h / 2;
             const distToDen = Math.hypot(this.x + this.width / 2 - denCx, this.y + this.height / 2 - denCy);
@@ -1036,8 +1047,10 @@ export class PinkLizard {
     let pursuitTargetType: 'player' | 'peer' | null = null;
     let pursuitTargetId: string | null = null;
 
-    const denPipe = pipes?.find(p => p.targetLocationId === 'lizard-den-outskirts');
-    const exitPipe = pipes?.find(p => p.id === 'den-exit-pipe' || (p.targetLocationId && p.targetLocationId !== 'lizard-den-outskirts'));
+    const nextHopRoomId = !isInsideDenRoom && !denPipe ? findNextRoomTowardDen(roomKey) : null;
+    const routeToDenPipe = nextHopRoomId
+      ? pipes?.find(p => p.targetLocationId === nextHopRoomId && !p.isShelterPipe)
+      : undefined;
 
     if (this.state === 'leaving_den') {
       if (isInsideDenRoom && exitPipe) {
@@ -1056,12 +1069,16 @@ export class PinkLizard {
       }
     } else if (this.grabbedTarget === 'player' || this.grabbedTarget === 'corpse' || this.grabbedTarget === 'peer') {
       if (isInsideDenRoom) {
-        targetX = 430;
-        targetY = 380;
+        targetX = nestX;
+        targetY = nestY;
       } else if (denPipe) {
         targetX = denPipe.startX;
         targetY = denPipe.startY;
         intendedPipeId = denPipe.id;
+      } else if (routeToDenPipe) {
+        targetX = routeToDenPipe.startX;
+        targetY = routeToDenPipe.startY;
+        intendedPipeId = routeToDenPipe.id;
       } else if (den) {
         targetX = den.x + den.w / 2;
         targetY = den.y + den.h / 2;
@@ -1218,20 +1235,46 @@ export class PinkLizard {
         w: Math.max(2, p.w - 4),
         h: Math.max(2, p.h - 12)
       }));
+    const feetY = this.y + this.height;
+    const midX = (lx + targetX) * 0.5;
+    const hasFloorBridge =
+      Math.abs(targetX - lx) <= 65 ||
+      platforms.some(
+        p =>
+          p.type !== 'wall' &&
+          p.type !== 'shelter' &&
+          midX >= p.x - 4 &&
+          midX <= p.x + p.w + 4 &&
+          Math.abs(p.y - feetY) <= 36
+      );
     const hasDirectLine =
       directDist < 175 &&
       Math.abs(targetY - ly) < 42 &&
       !intendedPipeId &&
+      hasFloorBridge &&
       !doesSegmentCrossAnyWall(lx, ly, targetX, targetY, solidWallBlockers);
+    const waypointReached = (() => {
+      if (!this.activeWaypoint) return false;
+      const wp = this.activeWaypoint;
+      if (wp.kind === 'pole') {
+        if (Math.abs(lx - wp.x) > 24) return false;
+        const floorY = wp.y + 16;
+        if (wp.y < ly - 6 || targetY < ly - 12) {
+          return feetY <= floorY + 2;
+        }
+        return Math.abs(ly - wp.y) < 22 || Math.abs(feetY - floorY) < 18;
+      }
+      return Math.hypot(lx - wp.x, ly - wp.y) < 26;
+    })();
 
     this.pathRecalcTimer -= delta;
-    if (hasDirectLine) {
+    if (hasDirectLine && !this.isClimbing) {
       this.activeWaypoint = null;
     } else if (
       this.pathRecalcTimer <= 0 ||
       !this.activeWaypoint ||
       Math.hypot(targetX - this.cachedTargetX, targetY - this.cachedTargetY) > 70 ||
-      Math.hypot(lx - this.activeWaypoint.x, ly - this.activeWaypoint.y) < 26
+      waypointReached
     ) {
       this.pathRecalcTimer = 0.22;
       this.cachedTargetX = targetX;
@@ -1245,7 +1288,11 @@ export class PinkLizard {
         platforms,
         poles,
         pipes,
-        { allowShortcutPipes: this.pipeCooldown <= 0 && (!!this.pipePursuitMemory || this.allowShortcutForRoute) }
+        {
+          allowShortcutPipes:
+            this.pipeCooldown <= 0 &&
+            (!!this.pipePursuitMemory || this.allowShortcutForRoute || this.state === 'leaving_den' || this.state === 'drag_prey')
+        }
       );
     }
 
@@ -1316,71 +1363,84 @@ export class PinkLizard {
     this.lastX = this.x;
     this.lastY = this.y;
 
-    // 1. Pole climbing
+    // 1. Pole climbing (wall-safe alignment, full platform clearance, clean vault dismount, zero hover/oscillation)
     let nearPole = false;
     let activePoleClimbTargetY: number | null = null;
     const targetVerticalDiff = Math.abs(targetY - ly);
     const wantsPole =
+      this.isClimbing ||
       this.activeWaypoint?.kind === 'pole' ||
-      Math.abs(dy) > 26 ||
-      targetVerticalDiff > 30 ||
+      Math.abs(dy) > 22 ||
+      targetVerticalDiff > 26 ||
       this.stuckTimer > 0.25;
 
     for (const p of poles) {
-      if (Math.abs(lx - p.x) < 34 && this.y + this.height >= p.yMin - 18 && this.y <= p.yMax + 18) {
+      if (this.poleDismountCooldown > 0 && this.lastPoleX !== null && Math.abs(p.x - this.lastPoleX) < 14) {
+        continue;
+      }
+      if (Math.abs(lx - p.x) < 34 && this.y + this.height >= p.yMin - 22 && this.y <= p.yMax + 18) {
         const matchesWaypointPole =
           this.activeWaypoint?.kind === 'pole' &&
-          (!this.activeWaypoint.poleX || Math.abs(this.activeWaypoint.poleX - p.x) < 20);
+          (!this.activeWaypoint.poleX || Math.abs(this.activeWaypoint.poleX - p.x) < 22);
         const poleExtendsTowardTarget =
-          (targetY > ly + 18 && p.yMax > this.y + this.height + 16) ||
-          (targetY < ly - 18 && p.yMin < this.y - 16);
+          (targetY > ly + 16 && p.yMax > this.y + this.height + 12) ||
+          (targetY < ly - 16 && p.yMin < this.y + 12);
 
-        if (wantsPole && (matchesWaypointPole || (!this.activeWaypoint?.poleX && (poleExtendsTowardTarget || Math.abs(dy) > 26)))) {
-          const climbGoalY =
-            matchesWaypointPole && Math.abs(steerY - ly) > 16
-              ? steerY
-              : poleExtendsTowardTarget
-                ? targetY
-                : steerY;
-          const climbDy = climbGoalY - ly;
+        if (wantsPole && (this.isClimbing || matchesWaypointPole || (!this.activeWaypoint?.poleX && (poleExtendsTowardTarget || Math.abs(dy) > 22)))) {
+          const climbGoalY = this.activeWaypoint ? steerY : (poleExtendsTowardTarget ? targetY : steerY);
 
-          if (Math.abs(climbDy) > 16) {
-            if (climbDy > 0 && this.y + this.height >= p.yMax - 4) {
-              continue;
+          // Compute wall-safe X center so 52px-wide lizard body never wedges inside adjacent walls (e.g. su-wall-1)
+          let safeCenterX = p.x;
+          for (const plat of platforms) {
+            const isSolidMonolith = plat.type === 'wall' || plat.type === 'shelter' || plat.h >= 45;
+            if (!isSolidMonolith) continue;
+            if (this.y + this.height > plat.y + 6 && this.y < plat.y + plat.h - 6) {
+              if (safeCenterX + this.width / 2 > plat.x && safeCenterX - this.width / 2 < plat.x + plat.w) {
+                const dL = Math.abs(p.x - plat.x);
+                const dR = Math.abs(p.x - (plat.x + plat.w));
+                safeCenterX = dL <= dR ? plat.x - this.width / 2 - 2 : plat.x + plat.w + this.width / 2 + 2;
+              }
             }
-            if (climbDy < 0 && this.y <= p.yMin + 4) {
-              continue;
-            }
+          }
+
+          const goingUp = climbGoalY < ly - 10;
+          const goingDown = !goingUp && climbGoalY > ly + 14;
+          const desiredPlatformFloorY = climbGoalY + 16;
+          const atPoleTop = this.y <= p.yMin - 18;
+          const atPoleBottom = this.y + this.height >= p.yMax - 4;
+          const clearedPlatformUp = goingUp && (this.y + this.height <= desiredPlatformFloorY + 2 || atPoleTop);
+          const reachedPlatformDown = goingDown && (this.y + this.height >= desiredPlatformFloorY - 2 || atPoleBottom);
+
+          if ((goingUp && !atPoleTop && !clearedPlatformUp) || (goingDown && !atPoleBottom && !reachedPlatformDown)) {
             nearPole = true;
             this.isClimbing = true;
             this.isGrounded = false;
-            this.x += (p.x - lx) * 0.38;
-            this.vx *= 0.4;
-            this.vy = (climbDy < 0 ? -4.9 : 4.9) * speedMult;
+            this.poleStallTimer = 0;
+            this.x += (safeCenterX - lx) * 0.38;
+            this.vx *= 0.35;
+            this.vy = (goingUp ? -5.0 : 5.0) * speedMult;
             activePoleClimbTargetY = climbGoalY;
             if (matchesWaypointPole && Math.abs(steerY - ly) <= 18) {
               this.pathRecalcTimer = 0;
             }
-          } else if (this.activeWaypoint?.kind === 'pole' && targetVerticalDiff > 24 && poleExtendsTowardTarget) {
-            nearPole = true;
-            this.isClimbing = true;
-            this.isGrounded = false;
-            this.x += (p.x - lx) * 0.38;
-            this.vx *= 0.4;
-            this.vy = (targetY < ly ? -4.9 : 4.9) * speedMult;
-            activePoleClimbTargetY = targetY;
-            this.pathRecalcTimer = 0;
           } else {
-            nearPole = true;
-            this.isClimbing = true;
-            this.x += (p.x - lx) * 0.38;
-            this.vx *= 0.4;
-            this.vy = 0;
-            if (Math.abs(targetX - lx) > 20) {
-              this.isClimbing = false;
-              this.vx = (targetX > lx ? 4.2 : -4.2) * speedMult;
-              this.vy = -3.8;
-            }
+            // Dismount cleanly with a vault hop onto the platform or away from the pole (never freeze on pole!)
+            const dirSign =
+              Math.abs(targetX - lx) > 12
+                ? (targetX > lx ? 1 : -1)
+                : Math.abs(steerX - lx) > 10
+                  ? (steerX > lx ? 1 : -1)
+                  : (this.facingRight ? 1 : -1);
+            nearPole = false;
+            this.isClimbing = false;
+            this.poleDismountCooldown = 0.5;
+            this.lastPoleX = p.x;
+            this.poleStallTimer = 0;
+            this.facingRight = dirSign > 0;
+            this.vx = dirSign * 4.8 * speedMult;
+            this.vy = goingDown && atPoleBottom ? -2.2 : -5.4;
+            this.activeWaypoint = null;
+            this.pathRecalcTimer = 0.14;
           }
           break;
         }
@@ -1389,16 +1449,37 @@ export class PinkLizard {
 
     // 2. Wall climbing
     let nearWall = false;
-    if (!nearPole) {
+    if (!nearPole && !this.isClimbing) {
       for (const plat of platforms) {
         if (plat.type === 'wall' || plat.h >= 60) {
           const xDist = Math.abs(lx - (plat.x + plat.w / 2));
           const yOverlap = this.y + this.height > plat.y + 4 && this.y < plat.y + plat.h;
+          const nearAnyPole = poles.some(pl => Math.abs(lx - pl.x) < 55 && this.y <= pl.yMax && this.y + this.height >= pl.yMin);
           const wallTopReachable = this.y - plat.y < 145;
-          if (xDist < plat.w / 2 + 18 && yOverlap && wallTopReachable && (dy < -25 || this.stuckTimer > 0.35)) {
+          if (!nearAnyPole && xDist < plat.w / 2 + 18 && yOverlap && wallTopReachable && (dy < -22 || this.stuckTimer > 0.35)) {
             nearWall = true;
             this.isClimbing = true;
             this.vy = (dy < 0 || this.stuckTimer > 0.35 ? -4.8 : 4.4) * speedMult;
+            break;
+          }
+        }
+      }
+    } else if (this.isClimbing && !nearPole) {
+      // Check if continuing wall climb over top edge
+      for (const plat of platforms) {
+        if (plat.type === 'wall' || plat.h >= 60) {
+          const xDist = Math.abs(lx - (plat.x + plat.w / 2));
+          const yOverlap = this.y + this.height > plat.y && this.y < plat.y + plat.h;
+          if (xDist < plat.w / 2 + 20 && yOverlap) {
+            if (this.y + this.height <= plat.y + 6) {
+              // Cleared wall top -> hop over
+              this.isClimbing = false;
+              this.vx = (dx >= 0 ? 1 : -1) * 4.6 * speedMult;
+              this.vy = -5.2;
+            } else {
+              nearWall = true;
+              this.vy = -4.8 * speedMult;
+            }
             break;
           }
         }
@@ -1407,6 +1488,18 @@ export class PinkLizard {
 
     if (!nearPole && !nearWall) {
       this.isClimbing = false;
+    }
+
+    // Stuck safeguard while climbing a pole
+    if (this.isClimbing && this.stuckTimer > 0.75) {
+      this.isClimbing = false;
+      this.poleDismountCooldown = 0.55;
+      this.lastPoleX = lx;
+      this.stuckTimer = 0;
+      this.activeWaypoint = null;
+      this.pathRecalcTimer = 0;
+      this.vx = (dx >= 0 ? 1 : -1) * 4.8 * speedMult;
+      this.vy = -6.2;
     }
 
     // 3. Ground locomotion & intelligent gap/ledge leaping
@@ -1422,7 +1515,7 @@ export class PinkLizard {
       }
 
       if (this.isGrounded) {
-        if (this.stuckTimer > 0.9) {
+        if (this.stuckTimer > 0.85) {
           this.activeWaypoint = null;
           this.pathRecalcTimer = 0;
           this.stuckTimer = 0;
@@ -1431,20 +1524,20 @@ export class PinkLizard {
             this.patrolTargetX = Math.max(80, Math.min(worldW - 80, lx + (this.facingRight ? 360 : -360)));
             this.patrolTimer = 3.5;
           }
-          this.vx = (this.facingRight ? 1 : -1) * 4.0 * speedMult;
-          this.vy = -7.2;
+          this.vx = (this.facingRight ? 1 : -1) * 4.4 * speedMult;
+          this.vy = -7.6;
           this.isGrounded = false;
-        } else if (this.stuckTimer > 0.28 || (this.activeWaypoint?.kind === 'jump' && dy < -18)) {
-          this.vy = -8.0;
-          this.vx = (dx >= 0 ? 1 : -1) * 4.6 * speedMult;
+        } else if (this.stuckTimer > 0.28 || (this.activeWaypoint?.kind === 'jump' && dy < -14)) {
+          this.vy = -8.2;
+          this.vx = (dx >= 0 ? 1 : -1) * 4.8 * speedMult;
           this.isGrounded = false;
         } else {
           for (const plat of platforms) {
             if (plat.type === 'wall' || plat.type === 'shelter') continue;
             const aheadX = this.x + (this.facingRight ? this.width + 16 : -16);
             if (aheadX >= plat.x && aheadX <= plat.x + plat.w) {
-              if (this.y + this.height > plat.y && this.y + this.height - plat.y < 70) {
-                this.vy = -7.4;
+              if (this.y + this.height > plat.y + 4 && this.y + this.height - plat.y < 76) {
+                this.vy = -7.8;
                 this.isGrounded = false;
                 break;
               }
@@ -1581,19 +1674,20 @@ export class PinkLizard {
         }
       }
 
-      // Allow climbing DOWN a pole smoothly through intermediate thin horizontal platforms
+      // Allow climbing smoothly up/down a pole past all intermediate thin horizontal platforms
       const passThroughThinForClimb =
         this.isClimbing &&
-        this.vy > 0 &&
         !isSolidMonolith &&
-        descendPastY !== null &&
-        descendPastY > plat.y + 8;
+        (Math.abs(this.vy) > 0.2 || (descendPastY !== null && descendPastY > plat.y + 8));
 
       if (!passThroughThinForClimb && this.x + this.width > plat.x && this.x < plat.x + plat.w) {
         if (this.y + this.height >= plat.y && this.y + this.height - this.vy <= plat.y + 10 && this.vy >= 0) {
           this.y = plat.y - this.height;
           this.vy = 0;
           this.isGrounded = true;
+        } else if (isSolidMonolith && this.y <= plat.y + plat.h && this.y - this.vy >= plat.y + plat.h - 10 && this.vy < 0) {
+          this.y = plat.y + plat.h;
+          this.vy = 0;
         }
       }
     }

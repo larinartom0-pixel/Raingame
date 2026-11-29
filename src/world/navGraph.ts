@@ -174,7 +174,7 @@ export function getOrBuildNavGraph(
   poles: NavPoleInput[],
   pipes?: NavPipeInput[]
 ): LocationNavGraph {
-  const sig = `v2:${roomKey}:${platforms.length}:${poles.length}:${pipes?.length ?? 0}`;
+  const sig = `v4:${roomKey}:${platforms.length}:${poles.length}:${pipes?.length ?? 0}`;
   const cached = navGraphCache.get(roomKey);
   if (cached && cached.signature === sig) {
     return cached;
@@ -194,7 +194,7 @@ export function getOrBuildNavGraph(
   for (const plat of platforms) {
     if (plat.type === 'wall' || plat.type === 'shelter') continue;
     if (plat.y <= 35 || plat.w < 36) continue;
-    const surfaceY = plat.y - 12;
+    const surfaceY = plat.y - 16;
     const edgeInset = plat.h < 45 && plat.w >= 48 ? 8 : 22;
     const minX = plat.x + edgeInset;
     const maxX = plat.x + plat.w - edgeInset;
@@ -214,23 +214,24 @@ export function getOrBuildNavGraph(
     }
   }
 
-  // 2. Invisible climbing pole nodes (sampled at platforms + regular intervals)
+  // 2. Invisible climbing pole nodes (sampled above pole top, at platforms & regular intervals)
   const poleNodeGroups: number[][] = [];
   poles.forEach((pole, pIdx) => {
     const heights = new Set<number>();
-    heights.add(pole.yMin + 14);
-    heights.add(pole.yMax - 12);
+    const topStandY = Math.max(22, pole.yMin - 10);
+    heights.add(!isPointInsideWall(pole.x, topStandY, blockers) ? topStandY : pole.yMin + 10);
+    heights.add(pole.yMax - 16);
 
     for (const plat of platforms) {
       if (plat.type === 'wall' || plat.type === 'shelter') continue;
       if (plat.y >= pole.yMin - 24 && plat.y <= pole.yMax + 24) {
-        if (pole.x >= plat.x - 65 && pole.x <= plat.x + plat.w + 65) {
-          heights.add(plat.y - 12);
+        if (pole.x >= plat.x - 85 && pole.x <= plat.x + plat.w + 85) {
+          heights.add(plat.y - 16);
         }
       }
     }
 
-    for (let py = pole.yMin + 85; py < pole.yMax - 30; py += 85) {
+    for (let py = pole.yMin + 75; py < pole.yMax - 28; py += 75) {
       heights.add(py);
     }
 
@@ -244,14 +245,15 @@ export function getOrBuildNavGraph(
     poleNodeGroups.push(groupIds);
   });
 
-  // 3. Same-room shortcut pipe nodes
+  // 3. Pipe nodes: anchor ALL pipes for accurate pathing; only add cross-pipe warp edges for same-room shortcuts
   const pipePairs: Array<{ a: number; b: number; pipeId: string }> = [];
   if (pipes) {
     for (const pipe of pipes) {
-      if (pipe.isShelterPipe || pipe.targetLocationId) continue;
       const a = addNode(pipe.startX, pipe.startY, 'pipe', undefined, pipe.id);
-      const b = addNode(pipe.endX, pipe.endY, 'pipe', undefined, pipe.id);
-      pipePairs.push({ a, b, pipeId: pipe.id });
+      if (!pipe.isShelterPipe && !pipe.targetLocationId) {
+        const b = addNode(pipe.endX, pipe.endY, 'pipe', undefined, pipe.id);
+        pipePairs.push({ a, b, pipeId: pipe.id });
+      }
     }
   }
 
@@ -284,7 +286,24 @@ export function getOrBuildNavGraph(
     connect(pair.b, pair.a, pipeCost, 'pipe', undefined, pair.pipeId);
   }
 
-  // Walk & Jump/Drop edges (strictly checked against walls AND thin platforms for drops)
+  // Helper: check if continuous walkable floor supports moving horizontally between a and b at ~same level
+  const hasContinuousFloorBetween = (ax: number, ay: number, bx: number, by: number): boolean => {
+    const minX = Math.min(ax, bx);
+    const maxX = Math.max(ax, bx);
+    if (maxX - minX <= 42) return true;
+    const midY = (ay + by) / 2 + 16;
+    const steps = Math.max(2, Math.ceil((maxX - minX) / 28));
+    for (let s = 1; s < steps; s++) {
+      const sx = minX + ((maxX - minX) * s) / steps;
+      const supported = platforms.some(
+        p => p.type !== 'wall' && p.type !== 'shelter' && sx >= p.x - 10 && sx <= p.x + p.w + 10 && Math.abs(p.y - midY) <= 28
+      );
+      if (!supported) return false;
+    }
+    return true;
+  };
+
+  // Walk & Jump/Drop edges (strictly checked against walls, thin platforms, AND floor continuity)
   for (let i = 0; i < nodes.length; i++) {
     for (let j = i + 1; j < nodes.length; j++) {
       const a = nodes[i];
@@ -293,25 +312,26 @@ export function getOrBuildNavGraph(
       const dy = Math.abs(a.y - b.y);
       const involvesPipe = a.kind === 'pipe' || b.kind === 'pipe';
 
-      const maxDx = involvesPipe ? 190 : 180;
-      const maxDy = involvesPipe ? 160 : 190;
+      const maxDx = involvesPipe ? 190 : 185;
+      const maxDy = involvesPipe ? 160 : 180;
       if (dx > maxDx || dy > maxDy) continue;
       if (doesSegmentCrossAnyWall(a.x, a.y, b.x, b.y, blockers)) continue;
 
-      if ((dy <= 24 && dx <= 165) || (involvesPipe && dy <= 38 && dx <= 190)) {
+      const sameLevelWalk = (dy <= 26 && dx <= 165) || (involvesPipe && dy <= 38 && dx <= 175);
+      if (sameLevelWalk && hasContinuousFloorBetween(a.x, a.y, b.x, b.y)) {
         const dist = Math.hypot(dx, dy);
         connect(i, j, dist, 'walk');
         connect(j, i, dist, 'walk');
-      } else if (dx <= 135 && dy <= 160) {
+      } else if (dx <= 145 && dy <= 165) {
         // Non-pole jumps/drops must NOT pass straight through horizontal platforms!
         if (doesSegmentCrossAnyWall(a.x, a.y, b.x, b.y, nonPoleBlockers)) continue;
-        const aToBDy = b.y - a.y; // negative = upward jump
-        if (aToBDy >= -92 && aToBDy <= 180) {
-          connect(i, j, Math.hypot(dx, dy) * (aToBDy < 0 ? 1.45 : 1.15), 'jump');
+        const aToBDy = b.y - a.y; // negative = upward jump (real jump height <= 88px; cap at 76px for reliability)
+        if (aToBDy >= -76 && aToBDy <= 175) {
+          connect(i, j, Math.hypot(dx, dy) * (aToBDy < -12 ? 1.5 : 1.15), 'jump');
         }
         const bToADy = a.y - b.y;
-        if (bToADy >= -92 && bToADy <= 180) {
-          connect(j, i, Math.hypot(dx, dy) * (bToADy < 0 ? 1.45 : 1.15), 'jump');
+        if (bToADy >= -76 && bToADy <= 175) {
+          connect(j, i, Math.hypot(dx, dy) * (bToADy < -12 ? 1.5 : 1.15), 'jump');
         }
       }
     }
@@ -355,7 +375,7 @@ export function findNextGraphWaypoint(
       startEdges.push({
         to: i,
         cost: ds,
-        kind: n.kind === 'pole' && Math.abs(n.y - startY) > 24 ? 'pole' : 'walk',
+        kind: n.kind === 'pole' && (samePoleStart || Math.abs(n.y - startY) > 24) ? 'pole' : 'walk',
         poleX: n.poleIndex !== undefined ? poles[n.poleIndex]?.x : undefined,
         pipeId: n.pipeId
       });
@@ -376,17 +396,20 @@ export function findNextGraphWaypoint(
     }
   }
 
-  // Fallback anchor link to closest unobstructed node if start or goal is slightly further away
+  // Fallback anchor link: prefer nonPoleBlockers-clear nodes first so path doesn't go through ceilings/floors
   if (startEdges.length === 0) {
     let bestIdx = -1;
     let bestDist = Infinity;
-    for (let i = 0; i < nodes.length; i++) {
-      if (doesSegmentCrossAnyWall(startX, startY, nodes[i].x, nodes[i].y, blockers)) continue;
-      const d = Math.hypot(nodes[i].x - startX, nodes[i].y - startY);
-      if (d < bestDist) {
-        bestDist = d;
-        bestIdx = i;
+    for (const blockerSet of [nonPoleBlockers, blockers]) {
+      for (let i = 0; i < nodes.length; i++) {
+        if (doesSegmentCrossAnyWall(startX, startY, nodes[i].x, nodes[i].y, blockerSet)) continue;
+        const d = Math.hypot(nodes[i].x - startX, nodes[i].y - startY);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
       }
+      if (bestIdx >= 0) break;
     }
     if (bestIdx >= 0) {
       startEdges.push({ to: bestIdx, cost: bestDist, kind: 'walk' });
@@ -396,13 +419,16 @@ export function findNextGraphWaypoint(
   if (incomingToGoal.length === 0) {
     let bestIdx = -1;
     let bestDist = Infinity;
-    for (let i = 0; i < nodes.length; i++) {
-      if (doesSegmentCrossAnyWall(nodes[i].x, nodes[i].y, goalX, goalY, blockers)) continue;
-      const d = Math.hypot(nodes[i].x - goalX, nodes[i].y - goalY);
-      if (d < bestDist) {
-        bestDist = d;
-        bestIdx = i;
+    for (const blockerSet of [nonPoleBlockers, blockers]) {
+      for (let i = 0; i < nodes.length; i++) {
+        if (doesSegmentCrossAnyWall(nodes[i].x, nodes[i].y, goalX, goalY, blockerSet)) continue;
+        const d = Math.hypot(nodes[i].x - goalX, nodes[i].y - goalY);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
       }
+      if (bestIdx >= 0) break;
     }
     if (bestIdx >= 0) {
       incomingToGoal.push({ from: bestIdx, edge: { to: goalId, cost: bestDist, kind: 'walk' } });
