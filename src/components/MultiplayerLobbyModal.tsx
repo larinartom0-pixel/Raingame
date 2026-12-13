@@ -10,7 +10,7 @@ import { SlugcatCharacterId, SLUGCAT_CHARACTERS } from '../types';
 import { signalingClient } from '../network/SignalingClient';
 import { webRTCManager } from '../network/WebRTCManager';
 import { distributedSimulation } from '../network/DistributedSimulation';
-import { APP_VERSION, compareVersions } from '../version';
+import { APP_VERSION, areVersionsMultiplayerCompatible } from '../version';
 import { getPersistentNickname, updateNicknameSetting, useGameSettings } from '../settings';
 import { CHARACTER_I18N, t } from '../i18n';
 
@@ -325,7 +325,7 @@ export default function MultiplayerLobbyModal({
                       const isFull = room.playerCount >= room.maxPlayers;
                       const isJoining = joiningRoomId === room.id;
                       const roomVer = room.version || '1.0.0';
-                      const isOutdatedClient = compareVersions(APP_VERSION, roomVer) < 0;
+                      const isOutdatedClient = !areVersionsMultiplayerCompatible(APP_VERSION, roomVer);
 
                       return (
                         <div

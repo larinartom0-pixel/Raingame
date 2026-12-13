@@ -1,7 +1,7 @@
 import { NetworkPacket, RemotePlayer } from './types';
 import { SlugcatCharacterId } from '../types';
 import { signalingClient, SignalMessage } from './SignalingClient';
-import { APP_VERSION, compareVersions } from '../version';
+import { APP_VERSION, areVersionsMultiplayerCompatible, compareVersions, isXTestVersion } from '../version';
 import { getPersistentNickname, setPersistentNickname } from '../settings';
 
 const RTC_CONFIG: RTCConfiguration = {
@@ -188,9 +188,14 @@ export class WebRTCManager {
       });
 
       if (joinRes.success) {
-        if (joinRes.roomVersion && compareVersions(APP_VERSION, joinRes.roomVersion) < 0) {
+        if (joinRes.roomVersion && !areVersionsMultiplayerCompatible(APP_VERSION, joinRes.roomVersion)) {
           signalingClient.leaveRoom();
-          this.setStatus('error', `Ваша версія гри (v${APP_VERSION}) застаріла! Кімната працює на новішій версії (v${joinRes.roomVersion}).`);
+          this.setStatus(
+            'error',
+            isXTestVersion(joinRes.roomVersion) && !isXTestVersion(APP_VERSION)
+              ? `Кімната на закритому тесті (v${joinRes.roomVersion}). Доступ заборонено.`
+              : `Ваша версія гри (v${APP_VERSION}) несумісна з кімнатою (v${joinRes.roomVersion}).`
+          );
           return false;
         }
         this.isRoomHost = false;
@@ -285,7 +290,7 @@ export class WebRTCManager {
     const compatible = res.rooms
       .filter((r) =>
         r.playerCount < (r.maxPlayers || 12) &&
-        (!r.version || compareVersions(APP_VERSION, r.version) >= 0)
+        areVersionsMultiplayerCompatible(APP_VERSION, r.version)
       )
       .sort((a, b) => {
         const aExact = a.version && compareVersions(APP_VERSION, a.version) === 0 ? 0 : 1;
@@ -348,10 +353,14 @@ export class WebRTCManager {
       }
     }
 
-    if (targetVersion && compareVersions(APP_VERSION, targetVersion) < 0) {
+    if (targetVersion && !areVersionsMultiplayerCompatible(APP_VERSION, targetVersion)) {
       this.setStatus(
         'error',
-        `Ваша версія гри (v${APP_VERSION}) застаріла! Кімната створена на новішій версії (v${targetVersion}). Оновіть гру.`
+        isXTestVersion(targetVersion) && !isXTestVersion(APP_VERSION)
+          ? `Кімната працює на тестовій версії (v${targetVersion}). Вхід заборонено.`
+          : isXTestVersion(APP_VERSION) && !isXTestVersion(targetVersion)
+          ? `У вас увімкнено тестовий режим (v${APP_VERSION}), а кімната на звичайній версії (v${targetVersion}).`
+          : `Ваша версія гри (v${APP_VERSION}) застаріла! Кімната створена на новішій версії (v${targetVersion}). Оновіть гру.`
       );
       return false;
     }
@@ -367,11 +376,15 @@ export class WebRTCManager {
       return false;
     }
 
-    if (res.roomVersion && compareVersions(APP_VERSION, res.roomVersion) < 0) {
+    if (res.roomVersion && !areVersionsMultiplayerCompatible(APP_VERSION, res.roomVersion)) {
       await signalingClient.leaveRoom();
       this.setStatus(
         'error',
-        `Ваша версія гри (v${APP_VERSION}) застаріла! Кімната створена на новішій версії (v${res.roomVersion}). Оновіть гру.`
+        isXTestVersion(res.roomVersion) && !isXTestVersion(APP_VERSION)
+          ? `Кімната працює на тестовій версії (v${res.roomVersion}). Вхід заборонено.`
+          : isXTestVersion(APP_VERSION) && !isXTestVersion(res.roomVersion)
+          ? `У вас увімкнено тестовий режим (v${APP_VERSION}), а кімната на звичайній версії (v${res.roomVersion}).`
+          : `Ваша версія гри (v${APP_VERSION}) застаріла! Кімната створена на новішій версії (v${res.roomVersion}). Оновіть гру.`
       );
       return false;
     }
@@ -617,13 +630,16 @@ export class WebRTCManager {
       this.isRoomHost &&
       (packet.type === 'REQUEST_ITEMS_SYNC' || packet.type === 'REQUEST_WORLD_SYNC' || packet.type === 'PLAYER_STATE') &&
       packet.clientVersion &&
-      compareVersions(packet.clientVersion, APP_VERSION) < 0
+      !areVersionsMultiplayerCompatible(packet.clientVersion, APP_VERSION)
     ) {
       this.sendPacketToPeer(packet.senderId, {
         type: 'VERSION_REJECT',
         senderId: this.localPlayerId,
         requiredVersion: APP_VERSION,
-        reason: `Ваша версія гри (v${packet.clientVersion}) застаріла! Кімната працює на новішій версії (v${APP_VERSION}).`,
+        reason:
+          isXTestVersion(APP_VERSION) && !isXTestVersion(packet.clientVersion)
+            ? `Кімната на закритій тестовій версії (v${APP_VERSION}). Доступ закрито для v${packet.clientVersion}.`
+            : `Ваша версія гри (v${packet.clientVersion}) несумісна з кімнатою (v${APP_VERSION}).`,
       });
       this.removePeer(packet.senderId);
       return;
