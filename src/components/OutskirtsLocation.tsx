@@ -235,16 +235,9 @@ export default function OutskirtsLocation({
   });
 
   // Notifications and actions
-  const [spawnNotification, setSpawnNotification] = useState(!safariMode && newYearMode === 'none');
   const [playerRespawnLeft, setPlayerRespawnLeft] = useState<number | null>(null);
   const [newYearScore, setNewYearScore] = useState<{ kills: number; falls: number }>({ kills: 0, falls: 0 });
-  const [lastAction, setLastAction] = useState<string>(
-    newYearMode !== 'none'
-      ? t(lang, 'newYearArenaHint')
-      : safariMode
-      ? 'Режим Сафарі: спостерігайте за світом або візьміть під контроль істоту.'
-      : 'Слимакокіт готовий! Спис і камінь на карті.'
-  );
+  const setLastAction = (_msg: string) => {};
 
   // Sync music mute state with global sound toggle
   useEffect(() => {
@@ -752,9 +745,37 @@ export default function OutskirtsLocation({
     zoomRef.current = zoomLevel;
   }, [zoomLevel]);
 
-  // Touch control deck visibility and size state
+  // Touch control deck visibility and responsive viewport layout
+  const [viewportLayout, setViewportLayout] = useState<{ isMobile: boolean; isLandscape: boolean }>(() => {
+    if (typeof window === 'undefined') return { isMobile: false, isLandscape: true };
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const touchCapable = navigator.maxTouchPoints > 0 || w <= 920;
+    return {
+      isMobile: touchCapable && (w <= 960 || h <= 540),
+      isLandscape: w > h,
+    };
+  });
+  useEffect(() => {
+    const syncViewport = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const touchCapable = navigator.maxTouchPoints > 0 || w <= 920;
+      setViewportLayout({
+        isMobile: touchCapable && (w <= 960 || h <= 540),
+        isLandscape: w > h,
+      });
+    };
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('orientationchange', syncViewport);
+    return () => {
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('orientationchange', syncViewport);
+    };
+  }, []);
+
   const [showTouchControls, setShowTouchControls] = useState<boolean>(true);
-  const [buttonScale, setButtonScale] = useState<'normal' | 'large'>('large');
+  const buttonScale: 'normal' | 'large' = viewportLayout.isMobile ? 'normal' : 'large';
 
   // Cycle through zoom levels: 1.65x -> 2.0x -> 1.3x -> 1.0x -> 1.65x
   const cycleZoom = () => {
@@ -9404,8 +9425,8 @@ export default function OutskirtsLocation({
       </AnimatePresence>
 
       {/* Top Ambient Control Bar */}
-      <div className="w-full flex items-center justify-between gap-2 px-2 py-2 sm:px-4 sm:py-3 z-50 bg-gradient-to-b from-black/85 to-transparent">
-        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink overflow-hidden">
+      <div className="w-full flex items-center justify-between gap-1.5 sm:gap-2 px-2 py-1 sm:px-4 sm:py-2.5 z-50 bg-gradient-to-b from-black/85 to-transparent shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2.5 min-w-0 shrink overflow-hidden">
           <button
             onClick={() => {
               isExitingRef.current = true;
@@ -9413,29 +9434,29 @@ export default function OutskirtsLocation({
               webRTCManager.disconnect();
               onBack();
             }}
-            className="p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 hover:bg-zinc-900 text-zinc-400 hover:text-white transition-all cursor-pointer flex items-center gap-1.5 text-xs font-mono tracking-wider shadow-sm active:scale-95 shrink-0"
+            className="p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 hover:bg-zinc-900 text-zinc-400 hover:text-white transition-all cursor-pointer flex items-center gap-1.5 text-xs font-mono tracking-wider shadow-sm active:scale-95 whitespace-nowrap shrink-0"
             title={t(lang, 'backToMenu')}
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="font-bold">{t(lang, 'backToMenu')}</span>
+            <span className="hidden md:inline font-bold">{t(lang, 'backToMenu')}</span>
           </button>
 
           {/* Multiplayer Room indicator if connected */}
           {networkStatus === 'connected' && (
             <div 
-              className="px-2 py-1 rounded-lg border border-emerald-500/50 bg-emerald-950/70 text-emerald-300 font-mono text-[10px] flex items-center gap-1 shadow-sm shrink-0"
+              className="px-1.5 sm:px-2 py-1 rounded-lg border border-emerald-500/50 bg-emerald-950/70 text-emerald-300 font-mono text-[10px] flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0"
               title={`${webRTCManager.currentRoomId}`}
             >
               <Globe className="w-3 h-3 text-emerald-400" />
-              <span className="font-bold">{connectedPeersCount + 1}/12</span>
-              {networkPing > 0 && <span className="text-zinc-500 hidden sm:inline">({networkPing}ms)</span>}
+              <span className="font-bold tabular-nums">{connectedPeersCount + 1}/12</span>
+              {networkPing > 0 && <span className="text-zinc-500 hidden md:inline">({networkPing}ms)</span>}
             </div>
           )}
 
           {/* Region Badge */}
           {!isNewYearArena && !customLocation && (
             <div
-              className={`px-2 py-1.5 rounded-lg border font-mono text-[10px] font-bold tracking-wider flex items-center gap-1 shadow-sm shrink-0 ${
+              className={`px-1.5 sm:px-2 py-1 sm:py-1.5 rounded-lg border font-mono text-[10px] font-bold tracking-wider flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0 ${
                 activeRegion === 'SD'
                   ? 'border-sky-500/50 bg-sky-950/75 text-sky-200'
                   : 'border-amber-500/40 bg-amber-950/60 text-amber-200'
@@ -9443,18 +9464,18 @@ export default function OutskirtsLocation({
               title={activeRegion === 'SD' ? t(lang, 'snowValleyRegionTitle') : t(lang, 'regionSuBadge')}
             >
               {activeRegion === 'SD' && <Snowflake className="w-3 h-3 text-sky-300 shrink-0" />}
-              <span className="hidden md:inline">{t(lang, activeRegion === 'SD' ? 'regionSdBadge' : 'regionSuBadge')}</span>
-              <span className="md:hidden">{activeRegion}</span>
+              <span className="hidden lg:inline">{t(lang, activeRegion === 'SD' ? 'regionSdBadge' : 'regionSuBadge')}</span>
+              <span className="lg:hidden">{activeRegion}</span>
             </div>
           )}
 
           {/* Current Room Badge (Non-teleport indicator) */}
           <div
-            className="px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 text-amber-300/90 flex items-center gap-1.5 text-xs font-mono tracking-wider shadow-sm min-w-0"
+            className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 text-amber-300/90 flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-mono tracking-wider shadow-sm min-w-0"
             title={currentLocation.name}
           >
-            <MapIcon className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span className="font-bold hidden sm:inline truncate max-w-[140px] lg:max-w-[190px]">{currentLocation.name.split(' (')[0]}</span>
+            <MapIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0" />
+            <span className="font-bold truncate max-w-[95px] sm:max-w-[160px] lg:max-w-[200px]">{currentLocation.name.split(' (')[0]}</span>
           </div>
 
           {/* Safari World & Room Mini-Map Button (Safari Mode Only) */}
@@ -9467,45 +9488,31 @@ export default function OutskirtsLocation({
                 setWorldMapTab(customLocation ? 'room' : 'world');
                 setShowSafariWorldMap(true);
               }}
-              className="px-2.5 py-1.5 rounded-lg border border-emerald-500/70 bg-emerald-950/60 hover:bg-emerald-900/75 text-emerald-200 hover:text-white transition-all cursor-pointer flex items-center gap-1.5 text-xs font-mono tracking-wider shadow-[0_0_12px_rgba(16,185,129,0.25)] active:scale-95 shrink-0"
+              className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg border border-emerald-500/70 bg-emerald-950/60 hover:bg-emerald-900/75 text-emerald-200 hover:text-white transition-all cursor-pointer flex items-center gap-1 text-[11px] sm:text-xs font-mono tracking-wider shadow-[0_0_12px_rgba(16,185,129,0.25)] active:scale-95 whitespace-nowrap shrink-0"
               title={t(lang, 'safariWorldMapTitle')}
             >
               <Compass className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span className="font-bold">{t(lang, 'safariWorldMapBtn')}</span>
+              <span className="hidden sm:inline font-bold">{t(lang, 'safariWorldMapBtn')}</span>
             </button>
           )}
         </div>
 
-        {/* Action / State ticker (Hidden on mobile/narrow viewports to prevent overlap) */}
-        <div className="hidden lg:flex items-center gap-2 min-w-0 shrink">
-          {telemetry.state === 'dead' ? (
-            <div className="px-3 py-1 rounded border border-red-800/80 bg-red-950/70 text-[10px] font-mono text-red-300 flex items-center gap-1.5 animate-pulse">
-              <Skull className="w-3.5 h-3.5 text-red-400" />
-              <span>0 HP</span>
-            </div>
-          ) : (
-            <div className="px-3 py-1 rounded border border-zinc-800/40 bg-zinc-950/60 text-[10px] font-mono text-zinc-400 max-w-xs truncate flex items-center">
-              <span className="text-green-500 animate-pulse mr-1">●</span> {lastAction}
-            </div>
-          )}
-        </div>
-
         {/* Right side compact controls */}
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {/* Fullscreen Button */}
           <button
             onClick={toggleFullscreen}
-            className="p-1.5 sm:px-2 rounded-lg border border-zinc-800 bg-zinc-950/80 hover:bg-zinc-900 text-zinc-300 hover:text-white transition-all cursor-pointer flex items-center gap-1 text-xs font-mono active:scale-95 shadow-sm"
+            className="p-1.5 lg:px-2.5 lg:py-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 hover:bg-zinc-900 text-zinc-300 hover:text-white transition-all cursor-pointer flex items-center gap-1.5 text-xs font-mono active:scale-95 shadow-sm whitespace-nowrap shrink-0"
             title={isFullscreen ? t(lang, 'fullscreenExit') : t(lang, 'fullscreenEnter')}
           >
             {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-amber-400" /> : <Maximize2 className="w-3.5 h-3.5 text-amber-400" />}
-            <span className="hidden sm:inline font-bold">{isFullscreen ? t(lang, 'fullscreenExit') : t(lang, 'fullscreenEnter')}</span>
+            <span className="hidden lg:inline font-bold">{isFullscreen ? t(lang, 'fullscreenExit') : t(lang, 'fullscreenEnter')}</span>
           </button>
 
           {/* Settings Button */}
           <button
             onClick={() => setShowSettingsModal(true)}
-            className="p-1.5 sm:px-2 rounded-lg border border-zinc-800 bg-zinc-950/80 hover:bg-zinc-900 text-zinc-300 hover:text-amber-300 transition-all cursor-pointer flex items-center gap-1 text-xs font-mono active:scale-95 shadow-sm"
+            className="p-1.5 lg:px-2.5 lg:py-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 hover:bg-zinc-900 text-zinc-300 hover:text-amber-300 transition-all cursor-pointer flex items-center gap-1.5 text-xs font-mono active:scale-95 shadow-sm whitespace-nowrap shrink-0"
             title={t(lang, 'settings')}
           >
             <Settings className="w-3.5 h-3.5 text-amber-400" />
@@ -9515,17 +9522,17 @@ export default function OutskirtsLocation({
           {/* Zoom Level Cycle Button */}
           <button
             onClick={cycleZoom}
-            className="px-2 py-1 rounded-lg border border-amber-800/60 bg-amber-950/40 hover:bg-amber-900/60 text-amber-300 font-mono text-xs flex items-center gap-1 cursor-pointer transition-all active:scale-95 shadow-sm"
+            className="px-1.5 sm:px-2 py-1.5 rounded-lg border border-amber-800/60 bg-amber-950/40 hover:bg-amber-900/60 text-amber-300 font-mono text-[11px] sm:text-xs flex items-center gap-1 cursor-pointer transition-all active:scale-95 shadow-sm whitespace-nowrap shrink-0"
             title="Zoom (1.0x, 1.35x, 1.65x, 2.0x)"
           >
             <ZoomIn className="w-3 h-3 text-amber-400" />
-            <span className="font-bold">{zoomLevel}x</span>
+            <span className="font-bold tabular-nums">{zoomLevel}x</span>
           </button>
 
           {/* Touch Controls Toggle Button */}
           <button
             onClick={() => setShowTouchControls(prev => !prev)}
-            className={`p-1.5 rounded-lg border transition-all cursor-pointer flex items-center justify-center active:scale-95 ${
+            className={`p-1.5 rounded-lg border transition-all cursor-pointer flex items-center justify-center active:scale-95 shrink-0 ${
               showTouchControls
                 ? 'border-amber-700/80 bg-amber-950/40 text-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.2)]'
                 : 'border-zinc-800 bg-zinc-950/60 text-zinc-500 hover:text-zinc-300'
@@ -9538,7 +9545,7 @@ export default function OutskirtsLocation({
           {/* Mute toggle */}
           <button
             onClick={toggleSound}
-            className="p-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 hover:bg-zinc-900 text-zinc-400 hover:text-white transition-all cursor-pointer active:scale-95"
+            className="p-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 hover:bg-zinc-900 text-zinc-400 hover:text-white transition-all cursor-pointer active:scale-95 shrink-0"
             title={isSoundMuted ? t(lang, 'soundOff') : t(lang, 'soundOn')}
           >
             {isSoundMuted ? <VolumeX className="w-3.5 h-3.5 text-red-400" /> : <Volume2 className="w-3.5 h-3.5 text-amber-500" />}
@@ -9547,7 +9554,7 @@ export default function OutskirtsLocation({
       </div>
 
       {/* Main Viewport */}
-      <div className="relative flex-1 min-h-0 w-full max-w-5xl flex items-center justify-center px-1.5 py-1 sm:p-4">
+      <div className="relative flex-1 min-h-0 w-full max-w-5xl flex items-center justify-center px-1 py-0.5 sm:p-4">
         
         {/* Soft vignette */}
         {settings.graphics.vignette && (
@@ -9649,34 +9656,24 @@ export default function OutskirtsLocation({
             </div>
           )}
 
-          {/* ON-CANVAS QUICK CONTROLS (FULLSCREEN + SAFARI COMPACT LIVE ROOM MINI-MAP) */}
+          {/* ON-CANVAS QUICK CONTROLS (SAFARI COMPACT LIVE ROOM MINI-MAP) */}
+          {safariMode && (
           <div className="absolute top-2.5 right-2.5 z-30 flex flex-col items-end gap-1.5 pointer-events-none select-none">
             <div className="flex items-center gap-1.5 pointer-events-auto">
-              {safariMode && (
-                <button
-                  type="button"
-                  onClick={() => setShowHudMiniMap(prev => !prev)}
-                  className={`px-2 py-1.5 rounded-lg border transition-all cursor-pointer active:scale-95 flex items-center gap-1 text-[10px] font-mono shadow-lg ${
-                    showHudMiniMap
-                      ? 'bg-emerald-950/90 border-emerald-500/60 text-emerald-200'
-                      : 'bg-black/80 hover:bg-black/95 border-white/20 text-zinc-300'
-                  }`}
-                  title={showHudMiniMap ? t(lang, 'hudMiniMapHide') : t(lang, 'hudMiniMapShow')}
-                >
-                  <MapIcon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline font-bold">
-                    {activeSafariMapNodes[currentLocation.id]?.code || 'MAP'}
-                  </span>
-                </button>
-              )}
-
               <button
-                onClick={toggleFullscreen}
-                className="px-2 py-1.5 rounded-lg bg-black/80 hover:bg-black/95 border border-white/20 text-white/90 hover:text-white transition-all cursor-pointer active:scale-95 flex items-center gap-1.5 text-[10px] font-mono shadow-lg"
-                title={isFullscreen ? t(lang, 'fullscreenExit') : t(lang, 'fullscreenEnter')}
+                type="button"
+                onClick={() => setShowHudMiniMap(prev => !prev)}
+                className={`px-2 py-1.5 rounded-lg border transition-all cursor-pointer active:scale-95 flex items-center gap-1 text-[10px] font-mono shadow-lg ${
+                  showHudMiniMap
+                    ? 'bg-emerald-950/90 border-emerald-500/60 text-emerald-200'
+                    : 'bg-black/80 hover:bg-black/95 border-white/20 text-zinc-300'
+                }`}
+                title={showHudMiniMap ? t(lang, 'hudMiniMapHide') : t(lang, 'hudMiniMapShow')}
               >
-                {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-amber-400" /> : <Maximize2 className="w-3.5 h-3.5 text-amber-400" />}
-                <span className="hidden xs:inline font-bold">{isFullscreen ? t(lang, 'fullscreenExit') : t(lang, 'fullscreenEnter')}</span>
+                <MapIcon className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline font-bold">
+                  {activeSafariMapNodes[currentLocation.id]?.code || 'MAP'}
+                </span>
               </button>
             </div>
 
@@ -9743,18 +9740,27 @@ export default function OutskirtsLocation({
               );
             })()}
           </div>
+          )}
 
-          {/* BOTTOM-LEFT GAME SCREEN OVERLAY: NEW YEAR ARENA SCOREBOARD OR KARMA + FOOD */}
+          {/* GAME SCREEN HUD OVERLAY: top-left compact when mobile/touch controls active, classic bottom-left on desktop */}
           {isNewYearArena && (
-          <div className="absolute bottom-3 left-3 sm:bottom-4 sm:left-4 z-30 flex items-center gap-3 pointer-events-none select-none font-mono filter drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
-            <div className="flex items-center gap-2 bg-slate-950/80 border border-sky-500/40 rounded-lg px-2.5 py-1.5 text-sky-100">
-              <Snowflake className="w-4 h-4 text-sky-300 shrink-0" />
-              <span className="text-sm font-black text-white leading-none">∞</span>
-              <span className="text-[10px] uppercase tracking-wider text-sky-300 font-bold">
+          <div className={`absolute z-30 flex items-center gap-2 pointer-events-none select-none font-mono filter drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)] ${
+            viewportLayout.isMobile || showTouchControls
+              ? 'top-2 left-2'
+              : 'bottom-4 left-4 gap-3'
+          }`}>
+            <div className={`flex items-center gap-1.5 bg-slate-950/65 border border-sky-500/40 rounded-lg text-sky-100 ${
+              viewportLayout.isMobile || showTouchControls ? 'px-2 py-1' : 'px-2.5 py-1.5 gap-2'
+            }`}>
+              <Snowflake className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+              <span className="text-xs sm:text-sm font-black text-white leading-none">∞</span>
+              <span className="hidden sm:inline text-[10px] uppercase tracking-wider text-sky-300 font-bold">
                 {t(lang, 'infiniteCycleBadge')}
               </span>
             </div>
-            <div className="flex items-center gap-2.5 bg-slate-950/75 border border-slate-700/70 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-200">
+            <div className={`flex items-center gap-2 bg-slate-950/65 border border-slate-700/70 rounded-lg text-slate-200 tabular-nums ${
+              viewportLayout.isMobile || showTouchControls ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[11px] gap-2.5'
+            }`}>
               <span className="font-bold text-emerald-300">
                 {t(lang, 'killsLabel')}: {newYearScore.kills}
               </span>
@@ -9766,185 +9772,195 @@ export default function OutskirtsLocation({
           </div>
           )}
 
-          {!safariMode && !isNewYearArena && (
-          <div className="absolute bottom-3 left-3 sm:bottom-4 sm:left-4 z-30 flex items-center gap-3.5 pointer-events-none select-none">
-            <div
-              className="relative w-12 h-12 sm:w-14 sm:h-14 flex items-center justify-center filter drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
-              title={`${getKarmaLabel(playerSave.karma, lang)} (${playerSave.karma}/${MAX_KARMA}) • ${Math.floor(cycleSecondsLeft / 60)}m ${cycleSecondsLeft % 60}s`}
-            >
-              <svg className="absolute inset-0 w-full h-full overflow-visible" viewBox="0 0 60 60" fill="none">
-                <circle cx="30" cy="30" r="28" fill="rgba(0,0,0,0.62)" />
+          {!safariMode && !isNewYearArena && (() => {
+            const compactHud = viewportLayout.isMobile || showTouchControls;
+            return (
+              <div className={`absolute z-30 flex items-center pointer-events-none select-none ${
+                compactHud
+                  ? 'top-2 left-2 gap-2 px-2 py-1 rounded-xl bg-black/45 border border-white/10'
+                  : 'bottom-4 left-4 gap-3.5'
+              }`}>
+                <div
+                  className={`relative flex items-center justify-center filter drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)] ${
+                    compactHud ? 'w-9 h-9' : 'w-14 h-14'
+                  }`}
+                  title={`${getKarmaLabel(playerSave.karma, lang)} (${playerSave.karma}/${MAX_KARMA}) • ${Math.floor(cycleSecondsLeft / 60)}m ${cycleSecondsLeft % 60}s`}
+                >
+                  <svg className="absolute inset-0 w-full h-full overflow-visible" viewBox="0 0 60 60" fill="none">
+                    <circle cx="30" cy="30" r="28" fill="rgba(0,0,0,0.62)" />
 
-                {/* 10 Clockwise Cycle Dots around Karma */}
-                {Array.from({ length: 10 }).map((_, i) => {
-                  const fraction = Math.max(0, cycleSecondsLeft / cycleTotalDuration);
-                  const activePips = fraction * 10;
+                    {/* 10 Clockwise Cycle Dots around Karma */}
+                    {Array.from({ length: 10 }).map((_, i) => {
+                      const fraction = Math.max(0, cycleSecondsLeft / cycleTotalDuration);
+                      const activePips = fraction * 10;
 
-                  let dotRadius = 0;
-                  let dotOpacity = 0;
-                  if (activePips >= i + 1) {
-                    dotRadius = 2.3;
-                    dotOpacity = 0.95;
-                  } else if (activePips > i && activePips < i + 1) {
-                    const portion = activePips - i;
-                    dotRadius = 2.3 * portion;
-                    dotOpacity = portion;
-                  }
+                      let dotRadius = 0;
+                      let dotOpacity = 0;
+                      if (activePips >= i + 1) {
+                        dotRadius = 2.3;
+                        dotOpacity = 0.95;
+                      } else if (activePips > i && activePips < i + 1) {
+                        const portion = activePips - i;
+                        dotRadius = 2.3 * portion;
+                        dotOpacity = portion;
+                      }
 
-                  if (dotRadius <= 0.2) return null;
+                      if (dotRadius <= 0.2) return null;
 
-                  const angle = -Math.PI / 2 + (i / 10) * (2 * Math.PI);
-                  const R = 24.5;
-                  const dotX = 30 + R * Math.cos(angle);
-                  const dotY = 30 + R * Math.sin(angle);
+                      const angle = -Math.PI / 2 + (i / 10) * (2 * Math.PI);
+                      const R = 24.5;
+                      const dotX = 30 + R * Math.cos(angle);
+                      const dotY = 30 + R * Math.sin(angle);
 
-                  return (
-                    <circle
-                      key={i}
-                      cx={dotX}
-                      cy={dotY}
-                      r={dotRadius}
-                      fill="#ffffff"
-                      opacity={dotOpacity}
-                    />
-                  );
-                })}
-
-                {cycleSecondsLeft <= 0 && (
-                  <circle cx="30" cy="30" r="28" stroke="#ef4444" strokeWidth="1.8" className="animate-pulse" />
-                )}
-              </svg>
-
-              <KarmaSymbol
-                karma={playerSave.karma}
-                size={34}
-                isDanger={cycleSecondsLeft <= 0}
-                className="relative z-10"
-              />
-            </div>
-
-            {/* Rain World Food Pips: Required + Divider + Extra */}
-            <div className="flex items-center gap-1.5 filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
-              {/* Required Food Pips */}
-              <div className="flex items-center gap-1.5">
-                {Array.from({ length: charConfig.requiredFood }).map((_, i) => {
-                  const isFilled = i < foodCount;
-                  const isJustFilled = i === justFilledIndex;
-
-                  return (
-                    <div
-                      key={`req-${i}`}
-                      className="relative flex items-center justify-center w-4 h-4 sm:w-5 sm:h-5"
-                      title={`Обов'язкова ячейка їжі ${i + 1} / ${charConfig.requiredFood} (потрібна для виживання)`}
-                    >
-                      {isFilled ? (
-                        <motion.div 
-                          initial={isJustFilled ? { scale: 0.3 } : false}
-                          animate={{ scale: 1 }}
-                          transition={{ type: 'spring', stiffness: 350, damping: 15 }}
-                          className="w-4 h-4 sm:w-4.5 sm:h-4.5 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.95)]" 
+                      return (
+                        <circle
+                          key={i}
+                          cx={dotX}
+                          cy={dotY}
+                          r={dotRadius}
+                          fill="#ffffff"
+                          opacity={dotOpacity}
                         />
-                      ) : (
-                        <div className="w-4 h-4 sm:w-4.5 sm:h-4.5 rounded-full border-2 border-white/80 bg-black/40" />
-                      )}
+                      );
+                    })}
 
-                      {/* Expanding white pulse wave when freshly filled */}
-                      {isJustFilled && (
-                        <>
-                          <motion.div
-                            initial={{ scale: 1, opacity: 1 }}
-                            animate={{ scale: 3.2, opacity: 0 }}
-                            transition={{ duration: 0.65, ease: "easeOut" }}
-                            className="absolute inset-0 rounded-full border-2 border-white pointer-events-none"
-                          />
-                          <motion.div
-                            initial={{ scale: 0.8, opacity: 0.85 }}
-                            animate={{ scale: 2.2, opacity: 0 }}
-                            transition={{ duration: 0.5, ease: "easeOut" }}
-                            className="absolute inset-0 rounded-full bg-white/50 pointer-events-none"
-                          />
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+                    {cycleSecondsLeft <= 0 && (
+                      <circle cx="30" cy="30" r="28" stroke="#ef4444" strokeWidth="1.8" className="animate-pulse" />
+                    )}
+                  </svg>
 
-              {/* Pip Divider Bar */}
-              <div className="w-[2px] h-4 sm:h-5 bg-white/40 rounded-full mx-0.5" />
-
-              {/* Extra Surplus Food Pips */}
-              <div className="flex items-center gap-1.5">
-                {Array.from({ length: charConfig.extraFood }).map((_, idx) => {
-                  const pipIndex = charConfig.requiredFood + idx;
-                  const isFilled = pipIndex < foodCount;
-                  const isJustFilled = pipIndex === justFilledIndex;
-
-                  return (
-                    <div
-                      key={`extra-${pipIndex}`}
-                      className="relative flex items-center justify-center w-3.5 h-3.5 sm:w-4 sm:h-4"
-                      title={`Додаткова ячейка їжі ${idx + 1} / ${charConfig.extraFood} (зберігається на наступний цикл)`}
-                    >
-                      {isFilled ? (
-                        <motion.div 
-                          initial={isJustFilled ? { scale: 0.3 } : false}
-                          animate={{ scale: 1 }}
-                          transition={{ type: 'spring', stiffness: 350, damping: 15 }}
-                          className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-sky-300 shadow-[0_0_10px_rgba(56,189,248,0.95)]" 
-                        />
-                      ) : (
-                        <div className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full border-2 border-sky-400/60 bg-sky-950/30" />
-                      )}
-
-                      {isJustFilled && (
-                        <motion.div
-                          initial={{ scale: 1, opacity: 1 }}
-                          animate={{ scale: 3.2, opacity: 0 }}
-                          transition={{ duration: 0.65, ease: "easeOut" }}
-                          className="absolute inset-0 rounded-full border-2 border-sky-300 pointer-events-none"
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Snow Valley Cold / Warmth Indicator */}
-            {activeRegion === 'SD' && (
-              <div
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-mono text-[11px] filter drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] ${
-                  playerWarmth <= 25
-                    ? 'border-cyan-400/80 bg-cyan-950/85 text-cyan-200 animate-pulse'
-                    : playerWarmth < 55
-                    ? 'border-sky-500/50 bg-slate-950/85 text-sky-200'
-                    : 'border-amber-500/45 bg-zinc-950/80 text-amber-200'
-                }`}
-                title={`${t(lang, 'warmthLabel')}: ${playerWarmth}%`}
-              >
-                {playerWarmth >= 55 ? (
-                  <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                ) : (
-                  <Snowflake className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-                )}
-                <div className="w-12 sm:w-16 h-1.5 rounded-full bg-zinc-900 overflow-hidden border border-white/10">
-                  <div
-                    className={`h-full transition-all duration-200 ${
-                      playerWarmth <= 25
-                        ? 'bg-cyan-400'
-                        : playerWarmth < 55
-                        ? 'bg-sky-400'
-                        : 'bg-gradient-to-r from-orange-500 to-amber-300'
-                    }`}
-                    style={{ width: `${Math.max(0, Math.min(100, playerWarmth))}%` }}
+                  <KarmaSymbol
+                    karma={playerSave.karma}
+                    size={compactHud ? 22 : 34}
+                    isDanger={cycleSecondsLeft <= 0}
+                    className="relative z-10"
                   />
                 </div>
-                <span className="font-bold tabular-nums">{playerWarmth}%</span>
+
+                {/* Rain World Food Pips: Required + Divider + Extra */}
+                <div className={`flex items-center filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)] ${compactHud ? 'gap-1' : 'gap-1.5'}`}>
+                  {/* Required Food Pips */}
+                  <div className={`flex items-center ${compactHud ? 'gap-1' : 'gap-1.5'}`}>
+                    {Array.from({ length: charConfig.requiredFood }).map((_, i) => {
+                      const isFilled = i < foodCount;
+                      const isJustFilled = i === justFilledIndex;
+
+                      return (
+                        <div
+                          key={`req-${i}`}
+                          className={`relative flex items-center justify-center ${compactHud ? 'w-3 h-3' : 'w-5 h-5'}`}
+                          title={`Обов'язкова ячейка їжі ${i + 1} / ${charConfig.requiredFood} (потрібна для виживання)`}
+                        >
+                          {isFilled ? (
+                            <motion.div 
+                              initial={isJustFilled ? { scale: 0.3 } : false}
+                              animate={{ scale: 1 }}
+                              transition={{ type: 'spring', stiffness: 350, damping: 15 }}
+                              className={`${compactHud ? 'w-3 h-3' : 'w-4.5 h-4.5'} rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.95)]`} 
+                            />
+                          ) : (
+                            <div className={`${compactHud ? 'w-3 h-3 border-[1.5px]' : 'w-4.5 h-4.5 border-2'} rounded-full border-white/80 bg-black/40`} />
+                          )}
+
+                          {isJustFilled && (
+                            <>
+                              <motion.div
+                                initial={{ scale: 1, opacity: 1 }}
+                                animate={{ scale: 3.0, opacity: 0 }}
+                                transition={{ duration: 0.65, ease: "easeOut" }}
+                                className="absolute inset-0 rounded-full border-2 border-white pointer-events-none"
+                              />
+                              <motion.div
+                                initial={{ scale: 0.8, opacity: 0.85 }}
+                                animate={{ scale: 2.0, opacity: 0 }}
+                                transition={{ duration: 0.5, ease: "easeOut" }}
+                                className="absolute inset-0 rounded-full bg-white/50 pointer-events-none"
+                              />
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Pip Divider Bar */}
+                  <div className={`w-[2px] bg-white/40 rounded-full mx-0.5 ${compactHud ? 'h-3' : 'h-5'}`} />
+
+                  {/* Extra Surplus Food Pips */}
+                  <div className={`flex items-center ${compactHud ? 'gap-1' : 'gap-1.5'}`}>
+                    {Array.from({ length: charConfig.extraFood }).map((_, idx) => {
+                      const pipIndex = charConfig.requiredFood + idx;
+                      const isFilled = pipIndex < foodCount;
+                      const isJustFilled = pipIndex === justFilledIndex;
+
+                      return (
+                        <div
+                          key={`extra-${pipIndex}`}
+                          className={`relative flex items-center justify-center ${compactHud ? 'w-2.5 h-2.5' : 'w-4 h-4'}`}
+                          title={`Додаткова ячейка їжі ${idx + 1} / ${charConfig.extraFood} (зберігається на наступний цикл)`}
+                        >
+                          {isFilled ? (
+                            <motion.div 
+                              initial={isJustFilled ? { scale: 0.3 } : false}
+                              animate={{ scale: 1 }}
+                              transition={{ type: 'spring', stiffness: 350, damping: 15 }}
+                              className={`${compactHud ? 'w-2.5 h-2.5' : 'w-4 h-4'} rounded-full bg-sky-300 shadow-[0_0_10px_rgba(56,189,248,0.95)]`} 
+                            />
+                          ) : (
+                            <div className={`${compactHud ? 'w-2.5 h-2.5 border-[1.5px]' : 'w-4 h-4 border-2'} rounded-full border-sky-400/60 bg-sky-950/30`} />
+                          )}
+
+                          {isJustFilled && (
+                            <motion.div
+                              initial={{ scale: 1, opacity: 1 }}
+                              animate={{ scale: 3.0, opacity: 0 }}
+                              transition={{ duration: 0.65, ease: "easeOut" }}
+                              className="absolute inset-0 rounded-full border-2 border-sky-300 pointer-events-none"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Snow Valley Cold / Warmth Indicator */}
+                {activeRegion === 'SD' && (
+                  <div
+                    className={`flex items-center gap-1 rounded-lg border font-mono filter drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] ${
+                      compactHud ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 gap-1.5 text-[11px]'
+                    } ${
+                      playerWarmth <= 25
+                        ? 'border-cyan-400/80 bg-cyan-950/85 text-cyan-200 animate-pulse'
+                        : playerWarmth < 55
+                        ? 'border-sky-500/50 bg-slate-950/85 text-sky-200'
+                        : 'border-amber-500/45 bg-zinc-950/80 text-amber-200'
+                    }`}
+                    title={`${t(lang, 'warmthLabel')}: ${playerWarmth}%`}
+                  >
+                    {playerWarmth >= 55 ? (
+                      <Flame className="w-3 h-3 text-orange-400 shrink-0" />
+                    ) : (
+                      <Snowflake className="w-3 h-3 text-cyan-300 shrink-0" />
+                    )}
+                    <div className={`${compactHud ? 'w-8' : 'w-14'} h-1.5 rounded-full bg-zinc-900 overflow-hidden border border-white/10`}>
+                      <div
+                        className={`h-full transition-all duration-200 ${
+                          playerWarmth <= 25
+                            ? 'bg-cyan-400'
+                            : playerWarmth < 55
+                            ? 'bg-sky-400'
+                            : 'bg-gradient-to-r from-orange-500 to-amber-300'
+                        }`}
+                        style={{ width: `${Math.max(0, Math.min(100, playerWarmth))}%` }}
+                      />
+                    </div>
+                    <span className="font-bold tabular-nums">{playerWarmth}%</span>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-          )}
+            );
+          })()}
 
           {/* HOLOGRAPHIC ROOM MAP OVERLAY */}
           <AnimatePresence>
@@ -10032,31 +10048,6 @@ export default function OutskirtsLocation({
             })()}
           </AnimatePresence>
 
-          {/* Intro notice */}
-          <AnimatePresence>
-            {spawnNotification && (
-              <motion.div
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0 }}
-                className="absolute top-6 left-1/2 -translate-x-1/2 z-30 bg-black/90 border border-amber-800/40 px-5 py-3 rounded-xl text-center shadow-xl font-sans"
-              >
-                <span className="text-xs uppercase tracking-[0.2em] text-amber-500 block font-bold mb-1">
-                  ДОДАНО СПИС, КАМІНЬ ТА NPC !
-                </span>
-                <span className="text-[10px] text-zinc-400 block max-w-xs leading-normal">
-                  Спис (1 HP, 1.8с/0.8с) та Камінь (0.01 HP, 1.2с/0.5с). NPC має таку ж модельку та 3 HP. Час стану та HP повністю скриті — перевіряйте через Дебаг-меню [F3]!
-                </span>
-                <button
-                  onClick={() => setSpawnNotification(false)}
-                  className="mt-2 text-[9px] font-mono font-bold tracking-widest text-slate-100 bg-amber-950/40 border border-amber-800/30 px-3 py-1 rounded hover:bg-amber-500 hover:text-black transition-all cursor-pointer"
-                >
-                  OK // ЗРОЗУМІЛО
-                </button>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
           {/* NEW YEAR ARENA RESPAWN COUNTDOWN */}
           <AnimatePresence>
             {isNewYearArena && playerRespawnLeft !== null && (
@@ -10065,28 +10056,30 @@ export default function OutskirtsLocation({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.94 }}
                 transition={{ duration: 0.15 }}
-                className="absolute top-6 left-1/2 -translate-x-1/2 z-40 bg-slate-950/95 border border-sky-500/60 text-sky-100 px-5 py-2.5 rounded-xl shadow-2xl flex items-center gap-3 font-mono text-xs"
+                className="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-slate-950/90 border border-sky-500/60 text-sky-100 px-3.5 py-1.5 rounded-xl shadow-2xl flex items-center gap-2 font-mono text-[11px] sm:text-xs"
               >
-                <Snowflake className="w-4 h-4 text-sky-300 animate-spin shrink-0" />
-                <span className="font-bold tracking-wider uppercase text-sky-200">
+                <Snowflake className="w-3.5 h-3.5 text-sky-300 animate-spin shrink-0" />
+                <span className="font-bold tracking-wider uppercase text-sky-200 whitespace-nowrap">
                   {t(lang, 'respawningIn')} {playerRespawnLeft.toFixed(1)}s
                 </span>
               </motion.div>
             )}
           </AnimatePresence>
 
-          {/* DEAD STATE NOTIFICATION BAR - Minimalist bottom black strip */}
+          {/* DEAD STATE NOTIFICATION BAR */}
           <AnimatePresence>
             {isDead && !isNewYearArena && (
               <motion.div
-                initial={{ opacity: 0, y: 20 }}
+                initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 20 }}
+                exit={{ opacity: 0, y: 16 }}
                 transition={{ duration: 0.2 }}
-                className="absolute bottom-3 inset-x-3 sm:max-w-xl sm:mx-auto z-40 bg-black/95 border border-zinc-800 text-zinc-300 px-4 py-2.5 rounded-xl shadow-2xl flex items-center justify-between gap-3 font-mono text-xs"
+                className={`absolute inset-x-3 sm:max-w-xl sm:mx-auto z-40 bg-black/90 border border-zinc-800 text-zinc-300 px-3.5 py-2 rounded-xl shadow-2xl flex items-center justify-between gap-2 font-mono text-xs ${
+                  showTouchControls && viewportLayout.isMobile ? 'bottom-32' : 'bottom-3 sm:bottom-4'
+                }`}
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shrink-0" />
+                <div className="flex items-center gap-2 min-w-0">
+                  <Skull className="w-3.5 h-3.5 text-red-400 shrink-0" />
                   <span className="truncate text-zinc-300 text-[11px] sm:text-xs">
                     {isMultiplayerActive 
                       ? t(lang, 'deadMulti')
@@ -10157,21 +10150,28 @@ export default function OutskirtsLocation({
         </div>
       </div>
 
-      {/* ERGONOMIC DUAL-PAD SCREEN CONTROLS OVERLAY (FIXED BOTTOM OVERLAY - ZERO VIEWPORT SHIFT) */}
+      {/* ERGONOMIC DUAL-PAD SCREEN CONTROLS OVERLAY (RAISED OFF BOTTOM EDGE, TRANSLUCENT FOR FULL WORLD VISIBILITY) */}
       <AnimatePresence>
         {showTouchControls && (
           <motion.div
-            initial={{ opacity: 0, y: 15 }}
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 15 }}
+            exit={{ opacity: 0, y: 12 }}
             transition={{ duration: 0.15 }}
-            style={{ touchAction: 'none', paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom, 0.5rem))' }}
-            className="absolute bottom-0 inset-x-0 w-full max-w-6xl mx-auto flex items-end justify-between gap-2 sm:gap-4 px-2 sm:px-6 pt-1 z-40 select-none pointer-events-none touch-none"
+            style={{
+              touchAction: 'none',
+              bottom: viewportLayout.isMobile
+                ? !viewportLayout.isLandscape
+                  ? 'max(2.75rem, calc(env(safe-area-inset-bottom, 0px) + 2rem))'
+                  : 'max(1.1rem, calc(env(safe-area-inset-bottom, 0px) + 0.85rem))'
+                : '1rem',
+            }}
+            className="absolute inset-x-0 w-full max-w-6xl mx-auto flex items-end justify-between gap-2 sm:gap-4 px-3 sm:px-6 z-40 select-none pointer-events-none touch-none"
           >
-            {/* LEFT COMPARTMENT: LARGE THUMB HORIZONTAL PAD */}
+            {/* LEFT COMPARTMENT: THUMB HORIZONTAL PAD */}
             <div 
               style={{ touchAction: 'none' }}
-              className="flex items-center gap-2 sm:gap-3 shrink-0 pointer-events-auto bg-black/80 p-1.5 sm:p-2.5 rounded-2xl sm:rounded-3xl border border-zinc-700/80 shadow-2xl touch-none select-none"
+              className="flex items-center gap-2 sm:gap-2.5 shrink-0 pointer-events-auto touch-none select-none"
             >
               {/* MOVE LEFT BUTTON */}
               <button
@@ -10181,17 +10181,17 @@ export default function OutskirtsLocation({
                 {...getContinuousTouchHandlers('left')}
                 className={`${
                   buttonScale === 'large' 
-                    ? 'w-[66px] h-[66px] min-[400px]:w-[74px] min-[400px]:h-[74px] sm:w-22 sm:h-22' 
-                    : 'w-[58px] h-[58px] min-[400px]:w-[64px] min-[400px]:h-[64px] sm:w-18 sm:h-18'
-                } rounded-2xl border-2 flex flex-col items-center justify-center text-white select-none shadow-xl cursor-pointer transition-all duration-75 touch-none ${
+                    ? 'w-[70px] h-[64px] sm:w-[78px] sm:h-[72px]' 
+                    : 'w-[54px] h-[50px]'
+                } rounded-2xl border flex flex-col items-center justify-center text-white select-none shadow-lg cursor-pointer transition-all duration-75 touch-none backdrop-blur-[2px] ${
                   controls.left
-                    ? 'bg-amber-500/45 border-amber-400 scale-95 shadow-[0_0_18px_rgba(245,158,11,0.55)]'
-                    : 'bg-zinc-950/90 hover:bg-zinc-900 border-zinc-600/90 hover:border-amber-500/80'
+                    ? 'bg-amber-500/45 border-amber-300 scale-95 shadow-[0_0_18px_rgba(245,158,11,0.5)]'
+                    : 'bg-zinc-950/42 hover:bg-zinc-900/55 border-white/25 hover:border-amber-400/75'
                 } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                 title="Рух вліво (A / ←)"
               >
-                <span className="text-2xl min-[400px]:text-3xl sm:text-4xl font-black leading-none">←</span>
-                <span className="text-[8px] sm:text-[9px] font-mono font-bold text-zinc-300 mt-0.5">ВЛІВО</span>
+                <span className={`${buttonScale === 'large' ? 'text-3xl' : 'text-2xl'} font-black leading-none`}>←</span>
+                <span className="text-[8px] font-mono font-bold text-zinc-200/85 mt-0.5">ВЛІВО</span>
               </button>
 
               {/* MOVE RIGHT BUTTON */}
@@ -10202,28 +10202,28 @@ export default function OutskirtsLocation({
                 {...getContinuousTouchHandlers('right')}
                 className={`${
                   buttonScale === 'large' 
-                    ? 'w-[66px] h-[66px] min-[400px]:w-[74px] min-[400px]:h-[74px] sm:w-22 sm:h-22' 
-                    : 'w-[58px] h-[58px] min-[400px]:w-[64px] min-[400px]:h-[64px] sm:w-18 sm:h-18'
-                } rounded-2xl border-2 flex flex-col items-center justify-center text-white select-none shadow-xl cursor-pointer transition-all duration-75 touch-none ${
+                    ? 'w-[70px] h-[64px] sm:w-[78px] sm:h-[72px]' 
+                    : 'w-[54px] h-[50px]'
+                } rounded-2xl border flex flex-col items-center justify-center text-white select-none shadow-lg cursor-pointer transition-all duration-75 touch-none backdrop-blur-[2px] ${
                   controls.right
-                    ? 'bg-amber-500/45 border-amber-400 scale-95 shadow-[0_0_18px_rgba(245,158,11,0.55)]'
-                    : 'bg-zinc-950/90 hover:bg-zinc-900 border-zinc-600/90 hover:border-amber-500/80'
+                    ? 'bg-amber-500/45 border-amber-300 scale-95 shadow-[0_0_18px_rgba(245,158,11,0.5)]'
+                    : 'bg-zinc-950/42 hover:bg-zinc-900/55 border-white/25 hover:border-amber-400/75'
                 } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                 title="Рух вправо (D / →)"
               >
-                <span className="text-2xl min-[400px]:text-3xl sm:text-4xl font-black leading-none">→</span>
-                <span className="text-[8px] sm:text-[9px] font-mono font-bold text-zinc-300 mt-0.5">ВПРАВО</span>
+                <span className={`${buttonScale === 'large' ? 'text-3xl' : 'text-2xl'} font-black leading-none`}>→</span>
+                <span className="text-[8px] font-mono font-bold text-zinc-200/85 mt-0.5">ВПРАВО</span>
               </button>
             </div>
 
-            {/* RIGHT COMPARTMENT: CONTEXTUAL STRIP + LARGE 2-TIER ACTION PAD */}
+            {/* RIGHT COMPARTMENT: CONTEXTUAL STRIP + COMPACT 2-TIER ACTION PAD */}
             <div className="relative flex flex-col items-end gap-1.5 min-w-0 shrink-0 pointer-events-none">
-              {/* CONTEXTUAL ROW (EAT / PIGGYBACK) — positioned above without shifting viewport */}
+              {/* CONTEXTUAL ROW (EAT / PIGGYBACK) */}
               {((!safariMode && (heldItemType === 'berry' || heldItemType === 'batfly' || telemetry.heldItem === 'berry' || telemetry.heldItem === 'batfly' || carriedPlayerId || nearbyPickupCandidate)) ||
                 (safariMode && safariPossessing && safariSelected?.type === 'slugcat' && (safariTargetInfo?.heldItem === 'berry' || safariTargetInfo?.heldItem === 'batfly'))) && (
                 <div
                   style={{ touchAction: 'none' }}
-                  className="flex items-center justify-end gap-1.5 pointer-events-auto bg-black/85 p-1.5 rounded-2xl border border-zinc-700/85 shadow-xl touch-none"
+                  className="flex items-center justify-end gap-1.5 pointer-events-auto touch-none"
                 >
                   {((!safariMode && (heldItemType === 'berry' || heldItemType === 'batfly' || telemetry.heldItem === 'berry' || telemetry.heldItem === 'batfly')) ||
                     (safariMode && safariPossessing && safariSelected?.type === 'slugcat' && (safariTargetInfo?.heldItem === 'berry' || safariTargetInfo?.heldItem === 'batfly'))) && (
@@ -10232,15 +10232,15 @@ export default function OutskirtsLocation({
                       type="button"
                       style={{ touchAction: 'none' }}
                       {...getActionTouchHandlers(triggerEatRef)}
-                      className={`h-10 sm:h-12 px-3 sm:px-4 rounded-xl border-2 flex items-center gap-1.5 font-mono font-bold active:scale-90 select-none shadow-lg cursor-pointer transition-all touch-none ${
+                      className={`h-9 sm:h-11 px-2.5 sm:px-3.5 rounded-xl border flex items-center gap-1.5 font-mono font-bold active:scale-90 select-none shadow-lg cursor-pointer transition-all touch-none backdrop-blur-[2px] ${
                         isEating 
-                          ? 'bg-amber-400 text-black border-amber-300 animate-pulse shadow-[0_0_16px_rgba(245,158,11,0.8)]' 
-                          : 'bg-sky-950/95 hover:bg-sky-900 border-sky-400 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
+                          ? 'bg-amber-400/90 text-black border-amber-200 animate-pulse shadow-[0_0_16px_rgba(245,158,11,0.8)]' 
+                          : 'bg-sky-950/75 hover:bg-sky-900/85 border-sky-400/80 text-sky-100 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
                       } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                       title="З'їсти ягоду або муху-кажана (заповнює 1 ячейку їжі)"
                     >
-                      <div className="w-3.5 h-3.5 rounded-full border-2 border-current flex items-center justify-center shrink-0">
-                        <div className="w-1.5 h-1.5 rounded-full bg-current" />
+                      <div className="w-3 h-3 rounded-full border-2 border-current flex items-center justify-center shrink-0">
+                        <div className="w-1 h-1 rounded-full bg-current" />
                       </div>
                       <span className="text-[10px] sm:text-xs tracking-tight whitespace-nowrap">
                         {isEating ? 'ЇСТЬ...' : 'ЇСТИ'}
@@ -10254,10 +10254,10 @@ export default function OutskirtsLocation({
                       type="button"
                       style={{ touchAction: 'none' }}
                       {...getActionTouchHandlers(triggerPiggybackRef)}
-                      className={`h-10 sm:h-12 px-3 sm:px-4 rounded-xl border-2 flex items-center gap-1.5 font-mono font-bold active:scale-90 select-none shadow-lg cursor-pointer transition-all touch-none ${
+                      className={`h-9 sm:h-11 px-2.5 sm:px-3.5 rounded-xl border flex items-center gap-1.5 font-mono font-bold active:scale-90 select-none shadow-lg cursor-pointer transition-all touch-none backdrop-blur-[2px] ${
                         carriedPlayerId
-                          ? 'bg-purple-950/95 border-purple-400 text-purple-200 animate-pulse shadow-[0_0_14px_rgba(168,85,247,0.4)]'
-                          : 'bg-indigo-950/95 hover:bg-indigo-900 border-indigo-400 text-indigo-200 shadow-[0_0_12px_rgba(129,140,248,0.3)]'
+                          ? 'bg-purple-950/80 border-purple-400 text-purple-100 animate-pulse shadow-[0_0_14px_rgba(168,85,247,0.4)]'
+                          : 'bg-indigo-950/75 hover:bg-indigo-900/85 border-indigo-400/80 text-indigo-100 shadow-[0_0_12px_rgba(129,140,248,0.3)]'
                       }`}
                       title={carriedPlayerId ? 'Скинути гравця зі спини (G)' : 'Взяти гравця на спину (G)'}
                     >
@@ -10270,13 +10270,13 @@ export default function OutskirtsLocation({
                 </div>
               )}
 
-              {/* CORE 2-TIER ACTION CLUSTER */}
+              {/* CORE 2-TIER ACTION CLUSTER (NO OPAQUE TRAY BOX) */}
               <div 
                 style={{ touchAction: 'none' }}
-                className="flex flex-col items-end gap-2 pointer-events-auto bg-black/80 p-1.5 sm:p-2.5 rounded-2xl sm:rounded-3xl border border-zinc-700/80 shadow-2xl touch-none select-none"
+                className="flex flex-col items-end gap-1.5 sm:gap-2 pointer-events-auto touch-none select-none"
               >
                 {/* UPPER TIER: GRAB/BITE, THROW, CLIMB UP */}
-                <div className="flex items-center gap-1.5 sm:gap-2.5">
+                <div className="flex items-center gap-1.5 sm:gap-2">
                   {/* ITEM GRAB / DROP / BITE BUTTON */}
                   <button
                     id="touch-ctrl-grab"
@@ -10285,19 +10285,19 @@ export default function OutskirtsLocation({
                     {...getActionTouchHandlers(triggerGrabRef)}
                     className={`${
                       buttonScale === 'large'
-                        ? 'w-[56px] h-[54px] min-[400px]:w-[62px] min-[400px]:h-[60px] sm:w-[70px] sm:h-16'
-                        : 'w-[50px] h-[48px] min-[400px]:w-[56px] min-[400px]:h-[54px] sm:w-16 sm:h-14'
-                    } rounded-xl sm:rounded-2xl border-2 flex flex-col items-center justify-center font-mono font-bold active:scale-90 select-none shadow-xl cursor-pointer transition-all touch-none ${
+                        ? 'w-[62px] h-[56px] sm:w-[68px] sm:h-[60px]'
+                        : 'w-[46px] h-[44px]'
+                    } rounded-xl sm:rounded-2xl border flex flex-col items-center justify-center font-mono font-bold active:scale-90 select-none shadow-lg cursor-pointer transition-all touch-none backdrop-blur-[2px] ${
                       safariMode && safariPossessing && safariSelected?.type === 'lizard'
-                        ? 'bg-pink-950/90 border-pink-500 text-pink-200 shadow-[0_0_12px_rgba(236,72,153,0.4)]'
+                        ? 'bg-pink-950/70 border-pink-400 text-pink-100 shadow-[0_0_12px_rgba(236,72,153,0.4)]'
                         : ((!safariMode && (heldItemType || telemetry.heldItem)) || (safariMode && safariPossessing && safariTargetInfo?.heldItem))
-                        ? 'bg-amber-950/85 border-amber-500 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.3)]' 
-                        : 'bg-zinc-950/85 hover:bg-zinc-900 border-cyan-600/85 text-cyan-300'
+                        ? 'bg-amber-950/65 border-amber-400/85 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.3)]' 
+                        : 'bg-zinc-950/42 hover:bg-zinc-900/55 border-cyan-400/55 text-cyan-200'
                     } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                     title={safariMode && safariPossessing && safariSelected?.type === 'lizard' ? t(lang, 'safariBiteHint') : 'Підібрати / Покласти (Z або E)'}
                   >
-                    <CircleDot className="w-4 h-4 sm:w-5 sm:h-5 mb-0.5" />
-                    <span className="text-[8px] sm:text-[9px] tracking-tight leading-none">
+                    <CircleDot className="w-3.5 h-3.5 sm:w-4 sm:h-4 mb-0.5" />
+                    <span className="text-[7px] sm:text-[9px] tracking-tight leading-none">
                       {safariMode && safariPossessing && safariSelected?.type === 'lizard'
                         ? 'УКУС'
                         : ((!safariMode && (heldItemType || telemetry.heldItem)) || (safariMode && safariPossessing && safariTargetInfo?.heldItem))
@@ -10314,17 +10314,17 @@ export default function OutskirtsLocation({
                     {...getActionTouchHandlers(triggerThrowRef)}
                     className={`${
                       buttonScale === 'large'
-                        ? 'w-[56px] h-[54px] min-[400px]:w-[62px] min-[400px]:h-[60px] sm:w-[70px] sm:h-16'
-                        : 'w-[50px] h-[48px] min-[400px]:w-[56px] min-[400px]:h-[54px] sm:w-16 sm:h-14'
-                    } rounded-xl sm:rounded-2xl border-2 flex flex-col items-center justify-center font-mono font-bold active:scale-90 select-none shadow-xl cursor-pointer transition-all touch-none ${
+                        ? 'w-[62px] h-[56px] sm:w-[68px] sm:h-[60px]'
+                        : 'w-[46px] h-[44px]'
+                    } rounded-xl sm:rounded-2xl border flex flex-col items-center justify-center font-mono font-bold active:scale-90 select-none shadow-lg cursor-pointer transition-all touch-none backdrop-blur-[2px] ${
                       ((!safariMode && (heldItemType || telemetry.heldItem)) || (safariMode && safariPossessing && safariTargetInfo?.heldItem))
-                        ? 'bg-red-950/90 border-red-500 text-red-300 animate-pulse shadow-[0_0_15px_rgba(239,68,68,0.5)]' 
-                        : 'bg-zinc-950/55 border-zinc-800 text-zinc-600 opacity-45'
+                        ? 'bg-red-950/70 border-red-400 text-red-200 animate-pulse shadow-[0_0_14px_rgba(239,68,68,0.5)]' 
+                        : 'bg-zinc-950/30 border-white/15 text-zinc-400 opacity-50'
                     }`}
                     title="Кинути предмет (X або Q)"
                   >
-                    <Crosshair className="w-4 h-4 sm:w-5 sm:h-5 mb-0.5 text-red-400" />
-                    <span className="text-[8px] sm:text-[9px] tracking-wider text-red-300 leading-none">КИД</span>
+                    <Crosshair className="w-3.5 h-3.5 sm:w-4 sm:h-4 mb-0.5 text-red-400" />
+                    <span className="text-[7px] sm:text-[9px] tracking-wider text-red-200 leading-none">КИД</span>
                   </button>
 
                   {/* CLIMB UP BUTTON */}
@@ -10335,22 +10335,22 @@ export default function OutskirtsLocation({
                     {...getContinuousTouchHandlers('up')}
                     className={`${
                       buttonScale === 'large'
-                        ? 'w-[56px] h-[54px] min-[400px]:w-[62px] min-[400px]:h-[60px] sm:w-[70px] sm:h-16'
-                        : 'w-[50px] h-[48px] min-[400px]:w-[56px] min-[400px]:h-[54px] sm:w-16 sm:h-14'
-                    } rounded-xl sm:rounded-2xl border-2 flex flex-col items-center justify-center text-white select-none shadow-xl cursor-pointer transition-all duration-75 touch-none ${
+                        ? 'w-[62px] h-[56px] sm:w-[68px] sm:h-[60px]'
+                        : 'w-[46px] h-[44px]'
+                    } rounded-xl sm:rounded-2xl border flex flex-col items-center justify-center text-white select-none shadow-lg cursor-pointer transition-all duration-75 touch-none backdrop-blur-[2px] ${
                       controls.up
-                        ? 'bg-amber-500/45 border-amber-400 scale-95 shadow-[0_0_15px_rgba(245,158,11,0.5)]'
-                        : 'bg-zinc-950/85 hover:bg-zinc-900 border-zinc-600/90 hover:border-amber-500/80'
+                        ? 'bg-amber-500/45 border-amber-300 scale-95 shadow-[0_0_15px_rgba(245,158,11,0.5)]'
+                        : 'bg-zinc-950/42 hover:bg-zinc-900/55 border-white/25 hover:border-amber-400/75'
                     } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                     title="Піднятися вгору / Схопитися за шест (W / ↑)"
                   >
-                    <span className="text-xl sm:text-2xl font-black leading-none">↑</span>
-                    <span className="text-[8px] sm:text-[9px] font-mono font-bold text-zinc-300">ВГОРУ</span>
+                    <span className={`${buttonScale === 'large' ? 'text-2xl' : 'text-lg'} font-black leading-none`}>↑</span>
+                    <span className="text-[7px] sm:text-[9px] font-mono font-bold text-zinc-200/85">ВГОРУ</span>
                   </button>
                 </div>
 
-                {/* LOWER TIER: CLIMB DOWN / CROUCH + WIDE JUMP PAD */}
-                <div className="flex items-center gap-1.5 sm:gap-2.5 w-full">
+                {/* LOWER TIER: CLIMB DOWN / CROUCH + JUMP PAD */}
+                <div className="flex items-center gap-1.5 sm:gap-2 w-full">
                   {/* CLIMB DOWN / CROUCH BUTTON */}
                   <button
                     id="touch-ctrl-down"
@@ -10359,17 +10359,17 @@ export default function OutskirtsLocation({
                     {...getContinuousTouchHandlers('down')}
                     className={`${
                       buttonScale === 'large'
-                        ? 'w-[56px] h-[54px] min-[400px]:w-[62px] min-[400px]:h-[60px] sm:w-[70px] sm:h-16'
-                        : 'w-[50px] h-[48px] min-[400px]:w-[56px] min-[400px]:h-[54px] sm:w-16 sm:h-14'
-                    } shrink-0 rounded-xl sm:rounded-2xl border-2 flex flex-col items-center justify-center text-white select-none shadow-xl cursor-pointer transition-all duration-75 touch-none ${
+                        ? 'w-[62px] h-[56px] sm:w-[68px] sm:h-[60px]'
+                        : 'w-[46px] h-[44px]'
+                    } shrink-0 rounded-xl sm:rounded-2xl border flex flex-col items-center justify-center text-white select-none shadow-lg cursor-pointer transition-all duration-75 touch-none backdrop-blur-[2px] ${
                       controls.down
-                        ? 'bg-amber-500/45 border-amber-400 scale-95 shadow-[0_0_15px_rgba(245,158,11,0.5)]'
-                        : 'bg-zinc-950/85 hover:bg-zinc-900 border-zinc-600/90 hover:border-amber-500/80'
+                        ? 'bg-amber-500/45 border-amber-300 scale-95 shadow-[0_0_15px_rgba(245,158,11,0.5)]'
+                        : 'bg-zinc-950/42 hover:bg-zinc-900/55 border-white/25 hover:border-amber-400/75'
                     } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                     title="Спуститися вниз / Присісти (S / ↓)"
                   >
-                    <span className="text-xl sm:text-2xl font-black leading-none">↓</span>
-                    <span className="text-[8px] sm:text-[9px] font-mono font-bold text-zinc-300">ВНИЗ</span>
+                    <span className={`${buttonScale === 'large' ? 'text-2xl' : 'text-lg'} font-black leading-none`}>↓</span>
+                    <span className="text-[7px] sm:text-[9px] font-mono font-bold text-zinc-200/85">ВНИЗ</span>
                   </button>
 
                   {/* PRIMARY JUMP ACTION BUTTON */}
@@ -10380,16 +10380,16 @@ export default function OutskirtsLocation({
                     {...getContinuousTouchHandlers('jump')}
                     className={`flex-1 ${
                       buttonScale === 'large'
-                        ? 'h-[54px] min-[400px]:h-[60px] sm:h-16 min-w-[7.25rem] min-[400px]:min-w-[8.125rem] sm:min-w-[9.375rem]'
-                        : 'h-[48px] min-[400px]:h-[54px] sm:h-14 min-w-[6.6rem] min-[400px]:min-w-[7.4rem] sm:min-w-[8.5rem]'
-                    } rounded-xl sm:rounded-2xl border-2 flex items-center justify-center gap-1.5 select-none cursor-pointer transition-all duration-75 font-mono tracking-wider text-xs sm:text-sm font-bold touch-none ${
+                        ? 'h-[56px] sm:h-[60px] min-w-[8.25rem] sm:min-w-[9.25rem]'
+                        : 'h-[44px] min-w-[6.1rem]'
+                    } rounded-xl sm:rounded-2xl border flex items-center justify-center gap-1.5 select-none cursor-pointer transition-all duration-75 font-mono tracking-wider text-[11px] sm:text-sm font-bold touch-none backdrop-blur-[2px] ${
                       controls.jump
-                        ? 'bg-amber-400 text-black border-amber-300 scale-95 shadow-[0_0_25px_rgba(245,158,11,0.8)]'
-                        : 'bg-gradient-to-r from-amber-950/90 via-amber-900/85 to-amber-950/90 hover:from-amber-900 hover:to-amber-950 border-amber-500 text-amber-300 shadow-[0_0_20px_rgba(245,158,11,0.35)]'
+                        ? 'bg-amber-400/90 text-black border-amber-200 scale-95 shadow-[0_0_22px_rgba(245,158,11,0.8)]'
+                        : 'bg-amber-950/55 hover:bg-amber-900/70 border-amber-400/75 text-amber-200 shadow-[0_0_14px_rgba(245,158,11,0.28)]'
                     } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                     title="Стрибок (Пробіл або Z)"
                   >
-                    <span className="text-base sm:text-lg leading-none">▲</span>
+                    <span className="text-sm sm:text-base leading-none">▲</span>
                     <span>ПРИЖОК</span>
                   </button>
                 </div>
@@ -10401,7 +10401,6 @@ export default function OutskirtsLocation({
       </AnimatePresence>
 
       {/* ---------------- DEDICATED SHELTER SLEEP BUTTON (TOUCH & DESKTOP) ---------------- */}
-      {/* "В убержкі досихпор не работає додай окрему кнопку яку нада зажать і буде сон" */}
       <AnimatePresence>
         {!safariMode && (currentLocation.isShelterRoom || inShelterChamber) && !isHibernating && !isDead && !isSpectating && (() => {
           const hasReqFood = foodCount >= charConfig.requiredFood;
@@ -10410,11 +10409,13 @@ export default function OutskirtsLocation({
           const isBlockedDry = !hasReqFood && !isRainingNow;
           return (
             <motion.div
-              initial={{ opacity: 0, y: -15 }}
+              initial={{ opacity: 0, y: -12 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -15 }}
+              exit={{ opacity: 0, y: -12 }}
               transition={{ duration: 0.2 }}
-              className="absolute top-16 sm:top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-auto"
+              className={`absolute left-1/2 -translate-x-1/2 z-40 pointer-events-auto ${
+                viewportLayout.isMobile ? 'top-11' : 'top-14 sm:top-16'
+              }`}
             >
               <button
                 type="button"
@@ -10425,14 +10426,14 @@ export default function OutskirtsLocation({
                 onTouchStart={(e) => { e.preventDefault(); isHoldingSleepBtnRef.current = true; setIsHoldingSleepBtn(true); }}
                 onTouchEnd={(e) => { e.preventDefault(); isHoldingSleepBtnRef.current = false; setIsHoldingSleepBtn(false); }}
                 onTouchCancel={(e) => { e.preventDefault(); isHoldingSleepBtnRef.current = false; setIsHoldingSleepBtn(false); }}
-                className={`relative group overflow-hidden px-5 py-3 sm:px-6 sm:py-3.5 rounded-2xl border-2 flex items-center gap-3.5 font-mono font-bold shadow-2xl transition-all cursor-pointer select-none active:scale-95 ${
+                className={`relative group overflow-hidden px-3 py-1.5 sm:px-5 sm:py-2.5 rounded-xl sm:rounded-2xl border-2 flex items-center gap-2 sm:gap-3 font-mono font-bold shadow-2xl transition-all cursor-pointer select-none active:scale-95 ${
                   isDangerSleep
-                    ? 'bg-red-950/95 border-red-500 text-red-100 shadow-[0_0_25px_rgba(239,68,68,0.55)]'
+                    ? 'bg-red-950/90 border-red-500 text-red-100 shadow-[0_0_20px_rgba(239,68,68,0.5)]'
                     : isBlockedDry
-                    ? 'bg-zinc-950/90 border-amber-600/70 text-amber-300 shadow-[0_0_15px_rgba(245,158,11,0.2)]'
+                    ? 'bg-zinc-950/85 border-amber-600/70 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.2)]'
                     : (isHoldingSleepBtn || sleepProgress > 0)
-                    ? 'bg-cyan-950/95 border-cyan-300 text-cyan-100 shadow-[0_0_30px_rgba(34,211,238,0.6)] scale-105'
-                    : 'bg-zinc-950/90 hover:bg-zinc-900 border-cyan-500/80 text-cyan-300 shadow-[0_0_20px_rgba(34,211,238,0.3)]'
+                    ? 'bg-cyan-950/90 border-cyan-300 text-cyan-100 shadow-[0_0_24px_rgba(34,211,238,0.55)] scale-105'
+                    : 'bg-zinc-950/85 hover:bg-zinc-900 border-cyan-500/80 text-cyan-300 shadow-[0_0_16px_rgba(34,211,238,0.28)]'
                 }`}
                 title={isDangerSleep ? 'Злива! Спроба заснути голодним убʼє слимакокота!' : isBlockedDry ? `Потрібно ${charConfig.requiredFood} обовʼязкових ячеєк їжі` : 'Затисніть кнопку для засинання та гібернації'}
               >
@@ -10445,12 +10446,12 @@ export default function OutskirtsLocation({
                   }`}
                   style={{ width: `${Math.round(sleepProgress * 100)}%` }} 
                 />
-                <span className="text-2xl relative z-10">
+                <span className="text-lg sm:text-2xl relative z-10">
                   {isDangerSleep ? '⚠️' : isBlockedDry ? '🔒' : (isHoldingSleepBtn || sleepProgress > 0 ? '💤' : '🛏️')}
                 </span>
                 <div className="flex flex-col text-left relative z-10">
-                  <div className="flex items-center gap-2">
-                    <span className={`text-xs sm:text-sm tracking-widest font-black uppercase ${
+                  <div className="flex items-center gap-1.5">
+                    <span className={`text-[11px] sm:text-sm tracking-wider sm:tracking-widest font-black uppercase ${
                       isDangerSleep ? 'text-red-200' : isBlockedDry ? 'text-amber-300' : 'text-cyan-200'
                     }`}>
                       {isBlockedDry
@@ -10459,11 +10460,8 @@ export default function OutskirtsLocation({
                         ? (sleepProgress > 0 ? `${t(lang, 'sleepDeathHunger')} ${Math.round(sleepProgress * 100)}%` : t(lang, 'sleepDangerStorm'))
                         : (sleepProgress > 0 ? `${t(lang, 'sleepSleeping')} ${Math.round(sleepProgress * 100)}%` : t(lang, 'sleepHoldPrompt'))}
                     </span>
-                    {sleepProgress > 0 && (
-                      <span className={`inline-block w-2 h-2 rounded-full animate-ping ${isDangerSleep ? 'bg-red-400' : 'bg-cyan-400'}`} />
-                    )}
                   </div>
-                  <span className={`text-[9px] font-normal ${isDangerSleep ? 'text-red-300/90' : isBlockedDry ? 'text-amber-400/80' : 'text-cyan-300/80'}`}>
+                  <span className={`hidden sm:inline text-[9px] font-normal ${isDangerSleep ? 'text-red-300/90' : isBlockedDry ? 'text-amber-400/80' : 'text-cyan-300/80'}`}>
                     {isBlockedDry
                       ? `${foodCount} / ${charConfig.requiredFood}`
                       : isDangerSleep
