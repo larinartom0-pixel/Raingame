@@ -6,7 +6,7 @@ import {
   Sword, CircleDot, User, PlusCircle, Trash2, Crosshair,
   ZoomIn, ZoomOut, Gamepad2, Eye, EyeOff, Maximize2, Minimize2,
   Map as MapIcon, Compass, Globe, Users, Clock, Wifi, Settings,
-  Shield, Home, Lock, Unlock, CloudRain, Layers, Moon
+  Shield, Home, Lock, Unlock, CloudRain, Layers, Moon, Snowflake, Flame
 } from 'lucide-react';
 import { soundEngine } from './RainWorldSynth';
 import { musicManager } from '../audio/MusicManager';
@@ -18,17 +18,19 @@ import { RemotePlayer, NetworkPacket } from '../network/types';
 import { 
   CustomLocationData, EditorTransitPipe, PlatformType, 
   PlayerSaveData, DEFAULT_PLAYER_SAVE, BUILTIN_LOCATIONS,
-  DEFAULT_OUTSKIRTS_LOCATION, SHELTER_OUTSKIRTS_LOCATION,
+  DEFAULT_OUTSKIRTS_LOCATION, SHELTER_OUTSKIRTS_LOCATION, NEW_YEAR_ARENA_LOCATION,
+  GATE_SU_SD_LOCATION,
   getLocationById, getLocationFloorY, resolveSafeSpawn, resolveSafeLizardSpawn,
-  findNextRoomTowardDen,
+  findNextRoomTowardDen, getRegionByLocationId, getLocationsForRegion,
+  RegionId, HeatSource, GateConfig,
   SlugcatCharacterId, SLUGCAT_CHARACTERS, roundToOneDecimal,
-  ItemType, WeaponItemType, ShelterPearlSave, MAX_KARMA
+  ItemType, WeaponItemType, NewYearModeType, ShelterPearlSave, MAX_KARMA
 } from '../types';
 import { APP_VERSION, compareVersions } from '../version';
 import SettingsModal from './SettingsModal';
 import KarmaSymbol, { getKarmaLabel } from './KarmaSymbol';
 import { useGameSettings, formatKeyCode, KeyBindings, GameSettings } from '../settings';
-import { t } from '../i18n';
+import { t, t as tr } from '../i18n';
 import RoomMiniMapSvg, {
   RoomMapItemMarker,
   RoomMapLizardMarker,
@@ -42,6 +44,7 @@ interface OutskirtsLocationProps {
   customLocation?: CustomLocationData;
   characterId?: SlugcatCharacterId;
   safariMode?: boolean;
+  newYearMode?: NewYearModeType;
 }
 
 export const getRandomCycleSeconds = (): number => {
@@ -180,10 +183,14 @@ export default function OutskirtsLocation({
   toggleSound,
   customLocation,
   characterId = 'survivor',
-  safariMode = false
+  safariMode = false,
+  newYearMode = 'none'
 }: OutskirtsLocationProps) {
   const safariModeRef = useRef<boolean>(safariMode);
   safariModeRef.current = safariMode;
+  const newYearModeRef = useRef<NewYearModeType>(newYearMode);
+  newYearModeRef.current = newYearMode;
+  const isNewYearArena = newYearMode !== 'none';
   const settings = useGameSettings();
   const lang = settings.language;
   const settingsRef = useRef<GameSettings>(settings);
@@ -228,9 +235,13 @@ export default function OutskirtsLocation({
   });
 
   // Notifications and actions
-  const [spawnNotification, setSpawnNotification] = useState(!safariMode);
+  const [spawnNotification, setSpawnNotification] = useState(!safariMode && newYearMode === 'none');
+  const [playerRespawnLeft, setPlayerRespawnLeft] = useState<number | null>(null);
+  const [newYearScore, setNewYearScore] = useState<{ kills: number; falls: number }>({ kills: 0, falls: 0 });
   const [lastAction, setLastAction] = useState<string>(
-    safariMode
+    newYearMode !== 'none'
+      ? t(lang, 'newYearArenaHint')
+      : safariMode
       ? 'Режим Сафарі: спостерігайте за світом або візьміть під контроль істоту.'
       : 'Слимакокіт готовий! Спис і камінь на карті.'
   );
@@ -374,14 +385,24 @@ export default function OutskirtsLocation({
     isSoundMutedRef.current = isSoundMuted;
   }, [isSoundMuted]);
 
-  // Current active location (supports built-in locations and custom editor locations)
+  // Current active location (supports built-in locations, New Year Arena, and custom editor locations)
   const [currentLocation, setCurrentLocation] = useState<CustomLocationData>(() => {
+    if (newYearMode !== 'none') return customLocation || NEW_YEAR_ARENA_LOCATION;
     if (customLocation) return customLocation;
     if (safariMode) return DEFAULT_OUTSKIRTS_LOCATION;
     const targetId = playerSave.lastLocationId || 'shelter-outskirts';
     return getLocationById(targetId) || DEFAULT_OUTSKIRTS_LOCATION;
   });
   const currentLocationRef = useRef<CustomLocationData>(currentLocation);
+  const [activeRegion, setActiveRegion] = useState<RegionId>(() => {
+    const reg = getRegionByLocationId(currentLocation.id);
+    return reg === 'SD' ? 'SD' : 'SU';
+  });
+  const activeRegionRef = useRef<RegionId>(activeRegion);
+  useEffect(() => {
+    activeRegionRef.current = activeRegion;
+  }, [activeRegion]);
+  const [playerWarmth, setPlayerWarmth] = useState<number>(100);
   const transitionToLocationRef = useRef<((
     loc: CustomLocationData,
     spawnX?: number,
@@ -410,9 +431,17 @@ export default function OutskirtsLocation({
     safariPossessingRef.current = safariPossessing;
   }, [safariPossessing]);
   const [showSafariWorldMap, setShowSafariWorldMap] = useState<boolean>(false);
+  const showSafariWorldMapRef = useRef<boolean>(false);
+  useEffect(() => {
+    showSafariWorldMapRef.current = showSafariWorldMap;
+  }, [showSafariWorldMap]);
   const [worldMapTab, setWorldMapTab] = useState<'world' | 'room'>('world');
   const [inspectedRoomId, setInspectedRoomId] = useState<string | null>(null);
   const [showHudMiniMap, setShowHudMiniMap] = useState<boolean>(true);
+  const showHudMiniMapRef = useRef<boolean>(true);
+  useEffect(() => {
+    showHudMiniMapRef.current = showHudMiniMap;
+  }, [showHudMiniMap]);
   const [hudCameraBox, setHudCameraBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [safariTargetInfo, setSafariTargetInfo] = useState<{
     name: string;
@@ -434,6 +463,7 @@ export default function OutskirtsLocation({
   const safariCycleTargetRef = useRef<((dir: 1 | -1) => void) | null>(null);
   const safariSelectAtClientPointRef = useRef<((clientX: number, clientY: number) => void) | null>(null);
   const safariSwitchRoomRef = useRef<((loc: CustomLocationData) => void) | null>(null);
+  const safariSwitchRegionRef = useRef<((loc: CustomLocationData) => void) | null>(null);
   const safariTogglePossessRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -634,7 +664,7 @@ export default function OutskirtsLocation({
 
   // Shelter save & silent on-screen auto-reload when update is pending and player is inside shelter
   useEffect(() => {
-    if (safariMode) return;
+    if (safariMode || newYearMode !== 'none') return;
     if (updateCountdown !== null && updateCountdown > 0 && !reloadTriggeredRef.current) {
       if (currentLocation.isShelterRoom || inShelterChamber) {
         const emergencySave: PlayerSaveData = {
@@ -660,10 +690,16 @@ export default function OutskirtsLocation({
         );
       }
     }
-  }, [safariMode, updateCountdown, currentLocation.isShelterRoom, inShelterChamber, currentLocation.id, foodCount, playerSave, charConfig.requiredFood]);
+  }, [safariMode, newYearMode, updateCountdown, currentLocation.isShelterRoom, inShelterChamber, currentLocation.id, foodCount, playerSave, charConfig.requiredFood]);
 
-  // Cycle Duration and Countdown: 10 dots around Karma symbol
-  const [cycleTotalDuration, setCycleTotalDuration] = useState<number>(() => getRandomCycleSeconds());
+  // Cycle Duration and Countdown: 10 dots around Karma symbol (Infinite in New Year Arena)
+  const [cycleTotalDuration, setCycleTotalDuration] = useState<number>(() =>
+    newYearMode !== 'none' ? 999999 : getRandomCycleSeconds()
+  );
+  const cycleTotalDurationRef = useRef(cycleTotalDuration);
+  useEffect(() => {
+    cycleTotalDurationRef.current = cycleTotalDuration;
+  }, [cycleTotalDuration]);
   const [cycleSecondsLeft, setCycleSecondsLeft] = useState<number>(() => cycleTotalDuration);
   const cycleSecondsLeftRef = useRef(cycleSecondsLeft);
   useEffect(() => {
@@ -679,6 +715,10 @@ export default function OutskirtsLocation({
 
   // Holographic Map Overlay state
   const [showMapOverlay, setShowMapOverlay] = useState<boolean>(false);
+  const showMapOverlayRef = useRef<boolean>(false);
+  useEffect(() => {
+    showMapOverlayRef.current = showMapOverlay;
+  }, [showMapOverlay]);
 
   // Death visual state for overlay (player dead)
   const [isDead, setIsDead] = useState(false);
@@ -799,9 +839,56 @@ export default function OutskirtsLocation({
     let singleplayerDeathTimer = 0;
     let sleepMsgCooldown = 0;
 
+    let lastUiStormActive = false;
+    let lastUiStormSec = -1;
+    let lastUiSleepPct = -1;
+    let lastUiPickupId: string | null = null;
+    let lastUiWarmth = 100;
+    let lastUiDead = false;
+
+    const syncStormUi = (active: boolean, sec: number) => {
+      const quantizedSec = active ? Math.floor(sec * 2) / 2 : 0;
+      if (lastUiStormActive !== active) {
+        lastUiStormActive = active;
+        setStormActive(active);
+      }
+      if (lastUiStormSec !== quantizedSec) {
+        lastUiStormSec = quantizedSec;
+        setStormSeconds(quantizedSec);
+      }
+    };
+    const syncSleepProgressUi = (raw: number) => {
+      const pct = Math.max(0, Math.min(100, Math.round(raw * 100)));
+      if (lastUiSleepPct !== pct) {
+        lastUiSleepPct = pct;
+        setSleepProgress(pct / 100);
+      }
+    };
+    const syncPickupCandidateUi = (cand: { id: string; name: string } | null) => {
+      const nextId = cand ? cand.id : null;
+      if (lastUiPickupId !== nextId) {
+        lastUiPickupId = nextId;
+        setNearbyPickupCandidate(cand);
+      }
+    };
+    const syncWarmthUi = (rawWarmth: number) => {
+      const rounded = Math.round(rawWarmth);
+      if (lastUiWarmth !== rounded) {
+        lastUiWarmth = rounded;
+        setPlayerWarmth(rounded);
+      }
+    };
+    const syncDeadUi = (deadNow: boolean) => {
+      if (lastUiDead !== deadNow) {
+        lastUiDead = deadNow;
+        setIsDead(deadNow);
+      }
+    };
+
     // Room geometry cache helper
     interface RoomEnvCache {
       id: string;
+      region?: string;
       width: number;
       height: number;
       floorY: number;
@@ -810,6 +897,10 @@ export default function OutskirtsLocation({
       transitPipes: EditorTransitPipe[];
       denData: LizardDen | null;
       wormGrasses: WormGrass[];
+      heatSources: HeatSource[];
+      isGateRoom: boolean;
+      gateConfig?: GateConfig;
+      snowSurfaceStyle: boolean;
     }
 
     const buildRoomEnv = (loc: CustomLocationData): RoomEnvCache => {
@@ -817,16 +908,19 @@ export default function OutskirtsLocation({
       const rh = loc.height || 580;
       const floorY = getLocationFloorY(loc);
       const grasses: WormGrass[] = [];
-      for (let gx = 10; gx < rw; gx += 15) {
-        grasses.push({
-          x: gx,
-          height: 12 + Math.random() * 20,
-          phase: Math.random() * Math.PI * 2,
-          swaySpeed: 0.03 + Math.random() * 0.04
-        });
+      if (!loc.snowSurfaceStyle && loc.region !== 'SD' && newYearModeRef.current === 'none') {
+        for (let gx = 10; gx < rw; gx += 15) {
+          grasses.push({
+            x: gx,
+            height: 12 + Math.random() * 20,
+            phase: Math.random() * Math.PI * 2,
+            swaySpeed: 0.03 + Math.random() * 0.04
+          });
+        }
       }
       return {
         id: loc.id,
+        region: loc.region,
         width: rw,
         height: rh,
         floorY,
@@ -834,7 +928,11 @@ export default function OutskirtsLocation({
         poles: loc.poles.map(p => ({ x: p.x, yMin: p.yMin, yMax: p.yMax })),
         transitPipes: loc.transitPipes || [],
         denData: loc.lizardDen ?? null,
-        wormGrasses: grasses
+        wormGrasses: grasses,
+        heatSources: loc.heatSources || [],
+        isGateRoom: !!loc.isGateRoom,
+        gateConfig: loc.gateConfig,
+        snowSurfaceStyle: !!loc.snowSurfaceStyle,
       };
     };
 
@@ -851,6 +949,22 @@ export default function OutskirtsLocation({
     let activeLoc = currentLocationRef.current;
     let activeEnv = getRoomEnv(activeLoc);
 
+    const NEW_YEAR_SPAWN_SPOTS = [
+      { x: 240, y: 740 },
+      { x: 560, y: 710 },
+      { x: 960, y: 720 },
+      { x: 1440, y: 720 },
+      { x: 1840, y: 710 },
+      { x: 2140, y: 740 },
+      { x: 640, y: 310 },
+      { x: 1200, y: 290 },
+      { x: 1760, y: 310 },
+    ];
+    const pickNewYearSpawn = () => {
+      const spot = NEW_YEAR_SPAWN_SPOTS[Math.floor(Math.random() * NEW_YEAR_SPAWN_SPOTS.length)];
+      return resolveSafeSpawn(activeLoc, spot.x, spot.y);
+    };
+
     // Dynamic Camera Tracking State
     const initialZoom = zoomRef.current;
     const initialViewW = CANVAS_WIDTH / initialZoom;
@@ -861,7 +975,9 @@ export default function OutskirtsLocation({
     const savedStartY = (playerSaveRef.current.lastLocationId === activeLoc.id && typeof playerSaveRef.current.playerSpawnY === 'number')
       ? playerSaveRef.current.playerSpawnY
       : activeLoc.playerSpawn?.y;
-    const safeInitialSpawn = resolveSafeSpawn(activeLoc, savedStartX, savedStartY);
+    const safeInitialSpawn = newYearModeRef.current !== 'none'
+      ? pickNewYearSpawn()
+      : resolveSafeSpawn(activeLoc, savedStartX, savedStartY);
 
     const camera = {
       x: Math.max(0, Math.min(Math.max(0, activeEnv.width - initialViewW), (safeInitialSpawn.x + 12) - initialViewW / 2)),
@@ -901,19 +1017,23 @@ export default function OutskirtsLocation({
       crouching: false,
       blinkTimer: 0,
       ragdollAngle: 0,
+      warmth: 100,
     };
     playerPosRef.current = { x: player.x, y: player.y };
 
     const isWorldAuthority = (): boolean => !webRTCManager.currentRoomId || webRTCManager.isRoomHost;
     let lizardsInitializedForCycle = false;
 
-    const ensureCycleLizardsInitialized = () => {
+    const ensureCycleLizardsInitialized = (targetRegion?: RegionId) => {
+      if (newYearModeRef.current !== 'none') return;
       if (!isWorldAuthority() || lizardsInitializedForCycle) return;
       lizardsInitializedForCycle = true;
       if (cycleLizardsRef.current.size > 0) return;
 
-      const denRooms = BUILTIN_LOCATIONS.filter(loc => !!loc.isLizardDenRoom);
-      const fallbackHabitat = BUILTIN_LOCATIONS.filter(loc => !loc.isShelterRoom && !loc.isLizardDenRoom);
+      const region: RegionId = targetRegion ?? (activeRegionRef.current === 'SD' ? 'SD' : 'SU');
+      const regionRooms = BUILTIN_LOCATIONS.filter(loc => loc.region === region && !loc.isGateRoom);
+      const denRooms = regionRooms.filter(loc => !!loc.isLizardDenRoom);
+      const fallbackHabitat = regionRooms.filter(loc => !loc.isShelterRoom && !loc.isLizardDenRoom);
       const spawnPool = denRooms.length > 0 ? denRooms : fallbackHabitat;
       if (spawnPool.length === 0) return;
 
@@ -923,14 +1043,16 @@ export default function OutskirtsLocation({
         [shuffledDens[i], shuffledDens[j]] = [shuffledDens[j], shuffledDens[i]];
       }
 
-      const targetCount = 2 + Math.floor(Math.random() * 5); // 2 to 6 lizards per cycle
+      const targetCount = region === 'SD'
+        ? (2 + Math.floor(Math.random() * 4))
+        : (2 + Math.floor(Math.random() * 5));
       for (let idx = 0; idx < targetCount; idx++) {
         const denLoc = shuffledDens[idx % shuffledDens.length];
         const baseX = denLoc.npcSpawn?.x ?? 420;
         const baseY = denLoc.npcSpawn?.y ?? 340;
         const offsetX = idx % 2 === 0 ? -16 : 20;
         const safe = resolveSafeLizardSpawn(denLoc, baseX + offsetX, baseY);
-        const lizId = `pink-lizard-${idx + 1}-${denLoc.id}`;
+        const lizId = `pink-lizard-${region.toLowerCase()}-${idx + 1}-${denLoc.id}`;
         const liz = new PinkLizard(lizId, safe.x, safe.y);
         liz.state = 'leaving_den';
         liz.pipeCooldown = 0.25 + (idx % 3) * 0.55;
@@ -949,7 +1071,33 @@ export default function OutskirtsLocation({
     };
     ensureCycleLizardsInitialized();
 
-    const ensureCycleAiSlugcatsInitialized = (forceRespawn: boolean = false) => {
+    const ensureCycleAiSlugcatsInitialized = (forceRespawn: boolean = false, targetRegion?: RegionId) => {
+      if (newYearModeRef.current === 'bots') {
+        if (!forceRespawn && aiSlugcatsRef.current.size > 0) return;
+        aiSlugcatsRef.current.clear();
+        const arenaLoc = activeLoc;
+        const arenaSpecs: Array<{
+          id: string;
+          name: string;
+          characterId: SlugcatCharacterId;
+          preferX: number;
+          preferY: number;
+        }> = [
+          { id: 'ny-bot-1', name: 'Сніговик', characterId: 'survivor', preferX: 250, preferY: 740 },
+          { id: 'ny-bot-2', name: 'Морозко', characterId: 'monk', preferX: 640, preferY: 310 },
+          { id: 'ny-bot-3', name: 'Хурделиця', characterId: 'survivor', preferX: 1200, preferY: 290 },
+          { id: 'ny-bot-4', name: 'Іній', characterId: 'monk', preferX: 1760, preferY: 310 },
+          { id: 'ny-bot-5', name: 'Бурулька', characterId: 'survivor', preferX: 2140, preferY: 740 },
+        ];
+        arenaSpecs.forEach((spec) => {
+          const safe = resolveSafeSpawn(arenaLoc, spec.preferX, spec.preferY);
+          const bot = new AiSlugcat(spec.id, spec.name, arenaLoc.id, spec.characterId, safe.x, safe.y);
+          bot.pipeCooldown = 0.35;
+          aiSlugcatsRef.current.set(spec.id, bot);
+        });
+        return;
+      }
+
       if (!safariModeRef.current) {
         aiSlugcatsRef.current.clear();
         return;
@@ -957,6 +1105,7 @@ export default function OutskirtsLocation({
       if (!forceRespawn && aiSlugcatsRef.current.size > 0) return;
       aiSlugcatsRef.current.clear();
 
+      const region: RegionId = targetRegion ?? (activeRegionRef.current === 'SD' ? 'SD' : 'SU');
       const specs: Array<{
         id: string;
         name: string;
@@ -964,15 +1113,21 @@ export default function OutskirtsLocation({
         characterId: SlugcatCharacterId;
         preferX: number;
         preferY: number;
-      }> = [
-        { id: 'ai-slug-1', name: 'Блукач', roomId: 'shelter-outskirts', characterId: 'survivor', preferX: 255, preferY: 310 },
-        { id: 'ai-slug-2', name: 'Пілігрим', roomId: 'shelter-industrial', characterId: 'monk', preferX: 280, preferY: 310 },
-        { id: 'ai-slug-3', name: 'Слідопит', roomId: 'shelter-drainage', characterId: 'survivor', preferX: 270, preferY: 310 },
-        { id: 'ai-slug-4', name: 'Мандрівник', roomId: 'shelter-garbage', characterId: 'monk', preferX: 300, preferY: 310 },
-      ];
+      }> = region === 'SD'
+        ? [
+            { id: 'ai-sd-1', name: 'Іній', roomId: 'sd-shelter-west', characterId: 'survivor', preferX: 255, preferY: 310 },
+            { id: 'ai-sd-2', name: 'Буран', roomId: 'sd-shelter-high', characterId: 'monk', preferX: 265, preferY: 310 },
+            { id: 'ai-sd-3', name: 'Хурделиця', roomId: 'sd-shelter-east', characterId: 'survivor', preferX: 260, preferY: 310 },
+          ]
+        : [
+            { id: 'ai-slug-1', name: 'Блукач', roomId: 'shelter-outskirts', characterId: 'survivor', preferX: 255, preferY: 310 },
+            { id: 'ai-slug-2', name: 'Пілігрим', roomId: 'shelter-industrial', characterId: 'monk', preferX: 280, preferY: 310 },
+            { id: 'ai-slug-3', name: 'Слідопит', roomId: 'shelter-drainage', characterId: 'survivor', preferX: 270, preferY: 310 },
+            { id: 'ai-slug-4', name: 'Мандрівник', roomId: 'shelter-garbage', characterId: 'monk', preferX: 300, preferY: 310 },
+          ];
 
       specs.forEach((spec, idx) => {
-        const loc = getLocationById(spec.roomId) || SHELTER_OUTSKIRTS_LOCATION;
+        const loc = getLocationById(spec.roomId) || (region === 'SD' ? getLocationById('sd-entry') : SHELTER_OUTSKIRTS_LOCATION) || SHELTER_OUTSKIRTS_LOCATION;
         const safe = resolveSafeSpawn(loc, spec.preferX, spec.preferY);
         const bot = new AiSlugcat(spec.id, spec.name, loc.id, spec.characterId, safe.x, safe.y);
         bot.pipeCooldown = 0.25 + idx * 0.25;
@@ -1006,6 +1161,7 @@ export default function OutskirtsLocation({
         case 'cherrybomb': return 'Бомбу-рослину';
         case 'pearl': return 'Перлину';
         case 'batfly': return 'Муху-кажана';
+        case 'snowball': return settingsRef.current.language === 'en' ? 'Snowball' : 'Сніжку';
       }
     };
 
@@ -1032,7 +1188,8 @@ export default function OutskirtsLocation({
           cand.type === 'pearl' ||
           cand.type === 'explosive_spear' ||
           cand.type === 'cherrybomb' ||
-          cand.type === 'batfly';
+          cand.type === 'batfly' ||
+          cand.type === 'snowball';
         const spawnChance = (loc.isShelterRoom || idx < 3 || isSpecialItem) ? 1.0 : 0.78;
         if (Math.random() <= spawnChance) {
           spawned.push({
@@ -1235,6 +1392,81 @@ export default function OutskirtsLocation({
       transitionToLocation(loc, undefined, undefined, undefined, `Перехід до локації: ${loc.name}`);
     };
 
+    const switchRegion = (
+      targetLoc: CustomLocationData,
+      requestedSpawnX?: number,
+      requestedSpawnY?: number,
+      exitVelocity?: { vx: number; vy: number }
+    ) => {
+      const targetReg = getRegionByLocationId(targetLoc.id);
+      const nextRegion: RegionId = targetReg === 'SD' ? 'SD' : 'SU';
+      if (nextRegion === activeRegionRef.current) {
+        transitionToLocation(targetLoc, requestedSpawnX, requestedSpawnY, exitVelocity);
+        return;
+      }
+
+      const wasMpConnected = !safariModeRef.current && isMultiplayerActiveRef.current;
+
+      // 1. Unload outgoing region completely so inactive region never simulates or renders
+      activeRegionRef.current = nextRegion;
+      setActiveRegion(nextRegion);
+      cycleRoomItemsCache.current.clear();
+      cycleLizardsRef.current.clear();
+      persistedPeersRef.current.clear();
+      offlineBodiesRef.current.clear();
+      remoteWatchedRoomsRef.current.clear();
+      aiSlugcatsRef.current.clear();
+      safariSelectedRef.current = null;
+      setSafariSelected(null);
+      safariPossessingRef.current = false;
+      setSafariPossessing(false);
+      lizardsInitializedForCycle = false;
+
+      // 2. Start independent cycle timer for the entered region
+      const freshDur = getRandomCycleSeconds();
+      cycleTotalDurationRef.current = freshDur;
+      cycleSecondsLeftRef.current = freshDur;
+      setCycleTotalDuration(freshDur);
+      setCycleSecondsLeft(freshDur);
+      localStormSeconds = 0;
+      syncStormUi(false, 0);
+      soundEngine.setStormVolume(0);
+
+      // 3. Reset warmth & gate state
+      player.warmth = 100;
+      syncWarmthUi(100);
+      gateOpenProgress = 0;
+      gateSoundPlayed = false;
+
+      // 4. In multiplayer, migrate off old region host onto a dedicated server for the destination region
+      if (wasMpConnected) {
+        webRTCManager.disconnect();
+        setLastAction(tr(settingsRef.current.language, 'gateMigratingRegion'));
+        void webRTCManager.autoMatchmakeAndJoin('normal', nextRegion).then((ok) => {
+          if (ok) {
+            setLastAction(
+              nextRegion === 'SD'
+                ? `${tr(settingsRef.current.language, 'regionSdBadge')} — підключено до сервера регіону!`
+                : `${tr(settingsRef.current.language, 'regionSuBadge')} — підключено до сервера регіону!`
+            );
+          }
+        });
+      }
+
+      // 5. Initialize destination region lizards & Safari bots and enter room
+      ensureCycleLizardsInitialized(nextRegion);
+      ensureCycleAiSlugcatsInitialized(true, nextRegion);
+      transitionToLocation(
+        targetLoc,
+        requestedSpawnX,
+        requestedSpawnY,
+        exitVelocity,
+        nextRegion === 'SD'
+          ? `❄️ Ласкаво просимо до Сніжної долини (${targetLoc.name})!`
+          : `🌿 Повернення до Окраїн (${targetLoc.name})`
+      );
+    };
+
     // Switch only the rendered/camera room for a sleeping or dead spectator without teleporting their physical body!
     const switchSpectatorViewRoom = (targetLoc: CustomLocationData, focusX?: number, focusY?: number) => {
       if (activeLoc.id === targetLoc.id) return;
@@ -1331,7 +1563,7 @@ export default function OutskirtsLocation({
       spectatedPeerIdRef.current = null;
       setIsHoldingSleepBtn(false);
       isHoldingSleepBtnRef.current = false;
-      setSleepProgress(0);
+      syncSleepProgressUi(0);
 
       pipeTransit = null;
       lastTransitTimestamp = 0;
@@ -1349,7 +1581,19 @@ export default function OutskirtsLocation({
       setEatingProgress(0);
       carriedPlayerIdRef.current = null;
       setCarriedPlayerId(null);
-      setNearbyPickupCandidate(null);
+      syncPickupCandidateUi(null);
+
+      const targetReg = getRegionByLocationId(savedLoc.id);
+      const resolvedRegion: RegionId = targetReg === 'SD' ? 'SD' : 'SU';
+      const regionChanged = resolvedRegion !== activeRegionRef.current;
+      if (regionChanged) {
+        activeRegionRef.current = resolvedRegion;
+        setActiveRegion(resolvedRegion);
+        if (!safariModeRef.current && isMultiplayerActiveRef.current) {
+          webRTCManager.disconnect();
+          void webRTCManager.autoMatchmakeAndJoin('normal', resolvedRegion);
+        }
+      }
 
       player.state = 'normal';
       player.hp = cfg.maxHp;
@@ -1362,6 +1606,8 @@ export default function OutskirtsLocation({
       player.isPipeProtected = false;
       player.vx = 0;
       player.vy = 0;
+      player.warmth = 100;
+      syncWarmthUi(100);
       if (player.heldItem) {
         player.heldItem = null;
         setHeldItemType(null);
@@ -1370,8 +1616,8 @@ export default function OutskirtsLocation({
       cycleRoomItemsCache.current.clear();
       cycleLizardsRef.current.clear();
       lizardsInitializedForCycle = false;
-      ensureCycleLizardsInitialized();
-      ensureCycleAiSlugcatsInitialized(true);
+      ensureCycleLizardsInitialized(resolvedRegion);
+      ensureCycleAiSlugcatsInitialized(true, resolvedRegion);
       safariSelectedRef.current = null;
       setSafariSelected(null);
       safariPossessingRef.current = false;
@@ -1384,11 +1630,10 @@ export default function OutskirtsLocation({
       cycleSecondsLeftRef.current = nextDurationSeconds;
       setCycleTotalDuration(nextDurationSeconds);
       setCycleSecondsLeft(nextDurationSeconds);
-      setStormActive(false);
-      setStormSeconds(0);
+      syncStormUi(false, 0);
       soundEngine.setStormVolume(0);
       soundEngine.resetConcussion();
-      setIsDead(false);
+      syncDeadUi(false);
       setIsHibernating(false);
       isHibernatingRef.current = false;
 
@@ -1592,7 +1837,21 @@ export default function OutskirtsLocation({
       }
     };
 
-    // Damage & Stun application function with Monk damage/stun resistance & 1-decimal rounding
+    const triggerCombatMusic = (kind: 'lizard' | 'pvp' = 'lizard', targetPeerId?: string) => {
+      if (kind === 'pvp') {
+        pvpCombatTimerRef.current = 60.0;
+        if (targetPeerId) {
+          pvpTargetPeerIdRef.current = targetPeerId;
+        }
+      } else {
+        lizardCombatTimerRef.current = 60.0;
+      }
+      if (!isExitingRef.current && !isHibernatingRef.current && !cycleEndTriggeredRef.current) {
+        musicManager.playCategory('battle');
+      }
+    };
+
+    // Damage & Stun application function with Monk damage/stun resistance & exact Snowball stats (0.5 dmg, 3.0s stun)
     const applyHit = (
       target: typeof player,
       weapon: WeaponItemType,
@@ -1603,22 +1862,28 @@ export default function OutskirtsLocation({
       if (target.state === 'dead') return;
       const cfg = charConfigRef.current;
 
+      const isSnowball = weapon === 'snowball';
       const isSpearWeapon = weapon === 'spear' || weapon === 'explosive_spear';
-      const baseDmg = overrideBaseDamage ?? (isSpearWeapon ? 1.0 : weapon === 'cherrybomb' ? 0.35 : 0.01);
-      const baseInitStun = overrideBaseInitStun ?? (isSpearWeapon ? 1.8 : weapon === 'cherrybomb' ? 3.0 : 1.2);
-      const baseAddStun = overrideBaseAddStun ?? (isSpearWeapon ? 0.8 : 0.5);
+      const baseDmg = isSnowball ? 0.5 : (overrideBaseDamage ?? (isSpearWeapon ? 1.0 : weapon === 'cherrybomb' ? 0.35 : 0.01));
+      const baseInitStun = isSnowball ? 3.0 : (overrideBaseInitStun ?? (isSpearWeapon ? 1.8 : weapon === 'cherrybomb' ? 3.0 : 1.2));
+      const baseAddStun = isSnowball ? 3.0 : (overrideBaseAddStun ?? (isSpearWeapon ? 0.8 : 0.5));
 
-      const damage = Math.round(baseDmg * cfg.incomingDamageMult * 1000) / 1000;
-      const initialStun = roundToOneDecimal(baseInitStun * cfg.incomingStunMult);
-      const addedStun = roundToOneDecimal(baseAddStun * cfg.incomingStunMult);
+      const damage = isSnowball ? 0.5 : Math.round(baseDmg * cfg.incomingDamageMult * 1000) / 1000;
+      const initialStun = isSnowball ? 3.0 : roundToOneDecimal(baseInitStun * cfg.incomingStunMult);
+      const addedStun = isSnowball ? 3.0 : roundToOneDecimal(baseAddStun * cfg.incomingStunMult);
 
       const wasAlreadyStunned = target.state === 'stunned' || target.stunTimer > 0;
 
       // Apply HP damage
       target.hp = Math.max(0, target.hp - damage);
+      if (target === player && damage > 0) {
+        triggerCombatMusic('pvp');
+      }
 
       const wLabel =
-        weapon === 'explosive_spear'
+        isSnowball
+          ? 'сніжки'
+          : weapon === 'explosive_spear'
           ? 'вибухового списа'
           : weapon === 'cherrybomb'
           ? 'бомби-рослини'
@@ -1636,7 +1901,7 @@ export default function OutskirtsLocation({
           soundEngine.triggerConcussionMuffle();
         }
         soundEngine.playHit(weapon);
-        soundEngine.playThunder();
+        if (!isSnowball) soundEngine.playThunder();
         setLastAction(`Слимакокіт загинув від ${wLabel}!`);
       } else {
         if (wasAlreadyStunned) {
@@ -1755,8 +2020,9 @@ export default function OutskirtsLocation({
         }
       }
 
-      // AI Slugcat blast damage / knockback in Safari Mode
-      if (safariModeRef.current) {
+      // AI Slugcat blast damage / knockback in Safari Mode & New Year Bots Mode
+      let hitAiCount = 0;
+      if (safariModeRef.current || newYearModeRef.current === 'bots') {
         for (const ai of aiSlugcatsRef.current.values()) {
           if (ai.roomId !== activeLoc.id || ai.state === 'dead' || ai.pipeTransit) continue;
           const isAiGrabbed = activeRoomLizards.some(e => e.lizard.grabbedTarget === 'peer' && e.lizard.grabbedPeerId === ai.id);
@@ -1770,6 +2036,7 @@ export default function OutskirtsLocation({
             ai.isGrounded = false;
             ai.isClimbing = false;
             if (aDist < radius * 0.45) {
+              hitAiCount++;
               ai.applyProjectileHit(
                 mode,
                 mode === 'explosive_spear' ? 0.55 * dmgMult : 0.08 * dmgMult,
@@ -1781,11 +2048,13 @@ export default function OutskirtsLocation({
       }
 
       // Remote peer blast hit sync
+      let hitPeerId: string | undefined;
       if (thrownBy === 'player') {
         for (const rp of webRTCManager.remotePlayers.values()) {
           if (rp.room !== activeLoc.id || rp.state === 'dead') continue;
           const rDist = Math.hypot((rp.x + 12) - cx, (rp.y + 19) - cy);
           if (rDist <= radius * 0.85) {
+            hitPeerId = rp.id;
             distributedSimulation.registerClientSideHit(
               rp.id,
               mode,
@@ -1795,6 +2064,11 @@ export default function OutskirtsLocation({
               cfg.outgoingStunMult
             );
           }
+        }
+        if (hitPeerId) {
+          triggerCombatMusic('pvp', hitPeerId);
+        } else if (hitLizCount > 0 || hitAiCount > 0) {
+          triggerCombatMusic(hitAiCount > 0 ? 'pvp' : 'lizard');
         }
       }
 
@@ -2038,6 +2312,10 @@ export default function OutskirtsLocation({
         item.vx = dir * 18.5;
         item.vy = 0.75;
         item.rotation = 0;
+      } else if (item.type === 'snowball') {
+        item.vx = dir * 19.5;
+        item.vy = -0.65;
+        item.rotation = 0;
       } else if (item.type === 'batfly') {
         item.vx = dir * 5.2;
         item.vy = -2.2;
@@ -2049,7 +2327,7 @@ export default function OutskirtsLocation({
         item.rotation = 0;
       }
 
-      if (item.type === 'spear' || item.type === 'explosive_spear' || item.type === 'rock' || item.type === 'cherrybomb') {
+      if (item.type === 'spear' || item.type === 'explosive_spear' || item.type === 'rock' || item.type === 'cherrybomb' || item.type === 'snowball') {
         const speed = Math.hypot(item.vx, item.vy);
         if (speed > 1) {
           const dirX = item.vx / speed;
@@ -2944,6 +3222,9 @@ export default function OutskirtsLocation({
           soundEngine.playCreatureHurt();
           player.hp = Math.max(0, player.hp - actualDmg);
           player.isClimbing = false;
+          if (actualDmg > 0) {
+            triggerCombatMusic('lizard');
+          }
 
           if (!packet.grabbed || cfg.biteGrabImmunity) {
             if (packet.grabbed && cfg.biteGrabImmunity) {
@@ -2980,16 +3261,19 @@ export default function OutskirtsLocation({
           }
         }
       } else if (packet.type === 'CYCLE_SYNC') {
-        setCycleSecondsLeft(packet.cycleRemainingSeconds);
+        if (newYearModeRef.current === 'none') {
+          setCycleSecondsLeft(packet.cycleRemainingSeconds);
+        }
       }
     });
 
     // Hidden Room Cycle Timer (Represented as 10 dots around Karma symbol)
-    // When timer hits 0, lethal downpour begins!
+    // Infinite in New Year Arena mode!
     const cycleInterval = setInterval(() => {
+      if (newYearModeRef.current !== 'none') return;
       setCycleSecondsLeft((prev) => {
         if (prev <= 1) {
-          return 0; // Stays at 0 while lethal storm rages until player hibernates or dies
+          return 0; // Stays at 0 while lethal storm/blizzard rages until player hibernates or dies
         }
         return prev - 1;
       });
@@ -3015,6 +3299,17 @@ export default function OutskirtsLocation({
     let pounceChargeTimer = 0;
     let prevJumpPressed = false;
     let denDamageTimer = 0;
+    let gateOpenProgress = 0;
+    let gateSoundPlayed = false;
+    let gateWarnCooldown = 0;
+
+    const computeSdColdFactor = () => {
+      const dur = Math.max(1, cycleTotalDuration);
+      const cycElapsedFrac = Math.min(1, Math.max(0, (dur - cycleSecondsLeftRef.current) / dur));
+      const overtimeBoost = cycleSecondsLeftRef.current <= 0 ? (1.8 + localStormSeconds * 0.14) : 0;
+      const ambientChill = 1.25 + cycElapsedFrac * 3.45 + overtimeBoost;
+      return { cycElapsedFrac, ambientChill };
+    };
 
     // Ensure no lingering lobby input/button holds keyboard focus when entering world
     if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
@@ -3312,9 +3607,20 @@ export default function OutskirtsLocation({
       setSafariPossessing(false);
       safariSelectedRef.current = null;
       setSafariSelected(null);
-      switchSpectatorViewRoom(loc);
+      const destReg = getRegionByLocationId(loc.id);
+      if ((destReg === 'SU' || destReg === 'SD') && destReg !== activeRegionRef.current) {
+        switchRegion(loc);
+      } else {
+        switchSpectatorViewRoom(loc);
+      }
       setShowSafariWorldMap(false);
       setLastAction(`Камера Сафарі: ${loc.name}`);
+    };
+
+    safariSwitchRegionRef.current = (loc: CustomLocationData) => {
+      if (!safariModeRef.current) return;
+      switchRegion(loc);
+      setShowSafariWorldMap(false);
     };
 
     safariTogglePossessRef.current = () => {
@@ -3362,11 +3668,23 @@ export default function OutskirtsLocation({
     let mpAllSleepTimer = 0;
     let mpAllDeadTimer = 0;
     let offlineSyncTickTimer = 0;
+    let nyPlayerRespawnTimer = 0;
+    let nyUiRespawnThrottle = 0;
+    const nyBotRespawnTimers = new Map<string, number>();
+    let nySnowballReplenishTimer = 0;
+    const nyPendingPeerHit = new Map<string, number>();
 
-    // Main animation loop
-    const tick = () => {
-      const now = performance.now();
-      const delta = Math.min((now - lastTime) / 1000, 0.1);
+    // Main animation loop locked at 60 FPS so high-refresh monitors (120/144/240Hz) run at normal game speed
+    const TARGET_FRAME_MS = 1000 / 60;
+    let lastFrameTime = performance.now();
+    const tick = (now: number = performance.now()) => {
+      animId = requestAnimationFrame(tick);
+      const elapsedMs = now - lastFrameTime;
+      if (elapsedMs < TARGET_FRAME_MS - 1.0) {
+        return;
+      }
+      lastFrameTime = now - Math.min(elapsedMs % TARGET_FRAME_MS, TARGET_FRAME_MS);
+      const delta = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
       t += 0.05;
 
@@ -3419,16 +3737,88 @@ export default function OutskirtsLocation({
         if (player.hp <= 0 && player.state !== 'dead') {
           player.state = 'dead';
           player.isClimbing = false;
+          if (player.heldItem) {
+            player.heldItem.isHeld = false;
+            player.heldItem.heldBy = undefined;
+            player.heldItem.sleeping = false;
+            player.heldItem.vx = (Math.random() - 0.5) * 2.5;
+            player.heldItem.vy = -2.2;
+            player.heldItem = null;
+            setHeldItemType(null);
+          }
           setIsDead(true);
-          setLastAction('Слимакокіт загинув!');
-          if (isMultiplayerActiveRef.current) {
-            freezeLocalPlayerBody('dead');
+          if (newYearModeRef.current !== 'none') {
+            nyPlayerRespawnTimer = 2.5;
+            nyUiRespawnThrottle = 0;
+            setPlayerRespawnLeft(2.5);
+            setNewYearScore((prev) => ({ ...prev, falls: prev.falls + 1 }));
+            setLastAction('❄️ Снігова поразка! Відродження через 2.5с...');
+          } else {
+            setLastAction('Слимакокіт загинув!');
+            if (isMultiplayerActiveRef.current) {
+              freezeLocalPlayerBody('dead');
+            }
+          }
+        }
+
+        // New Year Arena infinite player respawn countdown & reset
+        if (newYearModeRef.current !== 'none' && player.state === 'dead') {
+          nyPlayerRespawnTimer = Math.max(0, nyPlayerRespawnTimer - delta);
+          nyUiRespawnThrottle += delta;
+          if (nyUiRespawnThrottle >= 0.08) {
+            nyUiRespawnThrottle = 0;
+            setPlayerRespawnLeft(Number(nyPlayerRespawnTimer.toFixed(1)));
+          }
+          if (nyPlayerRespawnTimer <= 0) {
+            const safe = pickNewYearSpawn();
+            player.x = safe.x;
+            player.y = safe.y;
+            player.vx = 0;
+            player.vy = 0;
+            player.hp = charConfigRef.current.maxHp;
+            player.maxHp = charConfigRef.current.maxHp;
+            player.state = 'normal';
+            player.stunTimer = 0;
+            player.ragdollAngle = 0;
+            player.isClimbing = false;
+            player.crouching = false;
+            player.isPipeProtected = false;
+            if (player.heldItem) {
+              player.heldItem = null;
+              setHeldItemType(null);
+            }
+            frozenBodyRef.current = null;
+            player.head = { x: safe.x + player.width / 2, y: safe.y + 6, vx: 0, vy: 0 };
+            player.chest = { x: safe.x + player.width / 2, y: safe.y + 18, vx: 0, vy: 0 };
+            player.hips = { x: safe.x + player.width / 2, y: safe.y + 30, vx: 0, vy: 0 };
+            player.tail = Array.from({ length: 9 }, (_, i) => ({ x: safe.x + player.width / 2, y: safe.y + 30 + i * 4 }));
+            setIsDead(false);
+            setPlayerRespawnLeft(null);
+            spawnSparks(safe.x + 12, safe.y + 18, 12, ['#ffffff', '#bae6fd', '#7dd3fc'], 4.2);
+            soundEngine.playPickup();
+            setLastAction('❄️ Слимакокіт повернувся в сніжний бій!');
+          }
+        }
+
+        // Credit local player KO when a recently snowball-hit peer reaches 'dead' in New Year MP
+        if (newYearModeRef.current === 'multiplayer' && nyPendingPeerHit.size > 0) {
+          const nowMs = performance.now();
+          for (const [peerId, hitAtMs] of Array.from(nyPendingPeerHit.entries())) {
+            if (nowMs - hitAtMs > 4000) {
+              nyPendingPeerHit.delete(peerId);
+              continue;
+            }
+            const rp = webRTCManager.remotePlayers.get(peerId);
+            if (rp && rp.state === 'dead') {
+              nyPendingPeerHit.delete(peerId);
+              setNewYearScore((prev) => ({ ...prev, kills: prev.kills + 1 }));
+            }
           }
         }
       }
 
       // Host tracks every peer's live state for disconnect/death persistence in current cycle
-      if (!safariModeRef.current && isWorldAuthority() && isMultiplayerActiveRef.current && !cycleEndTriggeredRef.current && Date.now() >= newCycleGraceUntilRef.current) {
+      if (!safariModeRef.current && newYearModeRef.current === 'none' && isWorldAuthority() && isMultiplayerActiveRef.current && !cycleEndTriggeredRef.current && Date.now() >= newCycleGraceUntilRef.current) {
         const nowMs = Date.now();
         for (const rp of webRTCManager.remotePlayers.values()) {
           const existing = persistedPeersRef.current.get(rp.id);
@@ -3463,7 +3853,7 @@ export default function OutskirtsLocation({
       }
 
       // Singleplayer death -> show Cycle End (Death) screen before returning to shelter
-      if (!safariModeRef.current && player.state === 'dead' && !isMultiplayerActiveRef.current && !cycleEndTriggeredRef.current) {
+      if (!safariModeRef.current && newYearModeRef.current === 'none' && player.state === 'dead' && !isMultiplayerActiveRef.current && !cycleEndTriggeredRef.current) {
         singleplayerDeathTimer += delta;
         if (singleplayerDeathTimer >= 1.4) {
           singleplayerDeathTimer = 0;
@@ -3474,7 +3864,7 @@ export default function OutskirtsLocation({
       }
 
       // Multiplayer Fast Cycle End (when all alive connected players sleep OR all players are dead)
-      if (!safariModeRef.current && isWorldAuthority() && isMultiplayerActiveRef.current && !cycleEndTriggeredRef.current) {
+      if (!safariModeRef.current && newYearModeRef.current === 'none' && isWorldAuthority() && isMultiplayerActiveRef.current && !cycleEndTriggeredRef.current) {
         const localStatus: 'normal' | 'stunned' | 'dead' | 'sleeping' =
           player.state === 'dead'
             ? 'dead'
@@ -3533,7 +3923,7 @@ export default function OutskirtsLocation({
       }
 
       // Auto-select living peer when spectating if current target vanished
-      if (!safariModeRef.current && (isSpectatingRef.current || (player.state === 'dead' && isMultiplayerActiveRef.current))) {
+      if (!safariModeRef.current && newYearModeRef.current === 'none' && (isSpectatingRef.current || (player.state === 'dead' && isMultiplayerActiveRef.current))) {
         const remoteList = Array.from(webRTCManager.remotePlayers.values());
         const currentSpec = spectatedPeerIdRef.current ? webRTCManager.remotePlayers.get(spectatedPeerIdRef.current) : null;
         if (!currentSpec || currentSpec.state === 'dead') {
@@ -3679,6 +4069,9 @@ export default function OutskirtsLocation({
                 const actualDmg = Math.round(damage * cfg.incomingDamageMult * 1000) / 1000;
                 player.hp = Math.max(0, player.hp - actualDmg);
                 player.isClimbing = false;
+                if (actualDmg > 0) {
+                  triggerCombatMusic('lizard');
+                }
 
                 if (!grabbed) {
                   player.vx = (player.x < liz.x ? -1 : 1) * 4.5;
@@ -3806,7 +4199,15 @@ export default function OutskirtsLocation({
                 }
               },
               { width: rEnv.width, height: rEnv.height, roomId: roomLoc.id },
-              lizPossessedControls
+              lizPossessedControls,
+              roomLoc.region === 'SD'
+                ? {
+                    isSnowValley: true,
+                    ambientChill: computeSdColdFactor().ambientChill,
+                    isShelter: !!roomLoc.isShelterRoom,
+                    heatSources: rEnv.heatSources,
+                  }
+                : undefined
             );
           } else {
             // Simplified simulation for empty rooms with natural pipe & den emergence
@@ -4092,10 +4493,38 @@ export default function OutskirtsLocation({
           }
         });
 
-        // AI-Controlled Slugcats Simulation (Exclusive to Safari Mode)
-        if (safariModeRef.current && aiSlugcatsRef.current.size > 0) {
+        // AI-Controlled Slugcats Simulation (Safari Mode & New Year Bots Mode)
+        if ((safariModeRef.current || newYearModeRef.current === 'bots') && aiSlugcatsRef.current.size > 0) {
+          const isNewYearBotMode = newYearModeRef.current === 'bots';
           const simulatedBgItemRooms = new Set<string>();
           for (const ai of aiSlugcatsRef.current.values()) {
+            // Infinite respawn for defeated New Year bots
+            if (isNewYearBotMode && ai.state === 'dead') {
+              if (ai.heldItem) {
+                const heldWorld = ai.heldItem as WorldItem;
+                heldWorld.isHeld = false;
+                heldWorld.heldBy = undefined;
+                heldWorld.sleeping = false;
+                heldWorld.vx = (Math.random() - 0.5) * 2;
+                heldWorld.vy = -1.8;
+                ai.heldItem = null;
+              }
+              const prevTimer = nyBotRespawnTimers.get(ai.id) ?? 2.6;
+              const nextTimer = prevTimer - delta;
+              if (nextTimer <= 0) {
+                nyBotRespawnTimers.delete(ai.id);
+                const safe = pickNewYearSpawn();
+                ai.hp = ai.maxHp;
+                ai.state = 'normal';
+                ai.stunTimer = 0;
+                ai.resetPose(safe.x, safe.y);
+                spawnSparks(safe.x + 12, safe.y + 18, 10, ['#ffffff', '#bae6fd'], 3.5);
+              } else {
+                nyBotRespawnTimers.set(ai.id, nextTimer);
+              }
+              continue;
+            }
+
             const aiRoomLoc = getLocationById(ai.roomId) || activeLoc;
             const aiEnv = getRoomEnv(aiRoomLoc);
             const isInActiveRoom = ai.roomId === activeLoc.id;
@@ -4106,6 +4535,7 @@ export default function OutskirtsLocation({
             });
 
             const isThisAiPossessed =
+              safariModeRef.current &&
               safariPossessingRef.current &&
               safariSelectedRef.current?.type === 'slugcat' &&
               safariSelectedRef.current?.id === ai.id;
@@ -4127,6 +4557,36 @@ export default function OutskirtsLocation({
                   eat: safariActionPulseRef.current.eat || safariActionHoldRef.current.eat,
                 }
               : null;
+
+            const opponents: Array<{ id: string; x: number; y: number; vx: number; vy: number; width: number; height: number; state: SlugcatState }> = [];
+            if (isNewYearBotMode) {
+              if (!safariModeRef.current && player.state !== 'dead') {
+                opponents.push({
+                  id: 'player',
+                  x: player.x,
+                  y: player.y,
+                  vx: player.vx,
+                  vy: player.vy,
+                  width: player.width,
+                  height: player.height,
+                  state: player.state,
+                });
+              }
+              for (const other of aiSlugcatsRef.current.values()) {
+                if (other.id !== ai.id && other.roomId === ai.roomId && other.state !== 'dead') {
+                  opponents.push({
+                    id: other.id,
+                    x: other.x,
+                    y: other.y,
+                    vx: other.vx,
+                    vy: other.vy,
+                    width: other.width,
+                    height: other.height,
+                    state: other.state,
+                  });
+                }
+              }
+            }
 
             const prevItemCount = aiRoomItems.length;
             let bgItemsMutated = false;
@@ -4186,7 +4646,8 @@ export default function OutskirtsLocation({
                   wItem.x = thrower.chest.x + dirSign * 14;
                   wItem.y = thrower.chest.y - 2;
                   const isSp = wItem.type === 'spear' || wItem.type === 'explosive_spear';
-                  if (aimPos) {
+                  const isSnowball = wItem.type === 'snowball';
+                  if (aimPos && !isSnowball) {
                     const dx = aimPos.x - wItem.x;
                     const dy = aimPos.y - wItem.y;
                     const speed = isSp ? 16 : (wItem.type === 'rock' || wItem.type === 'cherrybomb' ? 12.5 : 11);
@@ -4199,8 +4660,8 @@ export default function OutskirtsLocation({
                     wItem.vx = (rawVx / mag) * speed;
                     wItem.vy = (rawVy / mag) * speed;
                   } else {
-                    wItem.vx = dirSign * (isSp ? 16 : 11);
-                    wItem.vy = isSp ? -0.9 : -3.4;
+                    wItem.vx = dirSign * (isSp ? 16 : isSnowball ? 19.5 : 11);
+                    wItem.vy = isSp ? -0.9 : isSnowball ? -0.65 : -3.4;
                   }
                   wItem.isAirborne = true;
                   bgItemsMutated = true;
@@ -4236,8 +4697,20 @@ export default function OutskirtsLocation({
                 isShelterRoom: !!aiRoomLoc.isShelterRoom,
                 isLizardDenRoom: !!aiRoomLoc.isLizardDenRoom,
                 cycleRemainingSeconds: cycleSecondsLeftRef.current,
-                isRaining: cycleSecondsLeftRef.current <= 0,
-              }
+                isRaining: !isNewYearBotMode && aiRoomLoc.region !== 'SD' && cycleSecondsLeftRef.current <= 0,
+              },
+              {
+                allowArenaCombat: isNewYearBotMode,
+                opponents,
+              },
+              aiRoomLoc.region === 'SD'
+                ? {
+                    isSnowValley: true,
+                    ambientChill: computeSdColdFactor().ambientChill,
+                    isShelter: !!aiRoomLoc.isShelterRoom,
+                    heatSources: aiEnv.heatSources,
+                  }
+                : undefined
             );
 
             // Lightweight projectile & stuck-spear simulation for background rooms so offscreen AI combat resolves properly
@@ -4343,8 +4816,9 @@ export default function OutskirtsLocation({
               }
             }
 
-            // Heavy rain downpour hazard for unsheltered AI Slugcats (after 18s build-up)
+            // Heavy rain downpour hazard for unsheltered AI Slugcats in Outskirts (after 18s build-up; Snow Valley uses cold/blizzard)
             if (
+              aiRoomLoc.region !== 'SD' &&
               cycleSecondsLeftRef.current <= 0 &&
               localStormSeconds >= 18.0 &&
               !aiRoomLoc.isShelterRoom &&
@@ -4409,6 +4883,7 @@ export default function OutskirtsLocation({
           denDamageTimer = 0;
           player.hp = Math.max(0, player.hp - 0.01);
           soundEngine.playCreatureHurt();
+          triggerCombatMusic('lizard');
           setLastAction("Лігво ящера повільно роз'їдає слимакокота (-0.01 HP / 3с, стан на паузі)");
           if (player.hp <= 0) {
             player.state = 'dead';
@@ -4486,13 +4961,51 @@ export default function OutskirtsLocation({
       // ---------------- Player Physics Updates ----------------
       const canControl = !safariModeRef.current && player.state === 'normal' && !isSpectatingRef.current && !cycleEndOverlayRef.current;
 
-      // Lethal Downpour upon cycle expiry (or automatic clean Safari cycle loop)
-      if (cycleSecondsLeftRef.current <= 0) {
+      // Snow Valley (SD) Player Cold & Lantern Warmth Regulation (even shelters freeze in deep overtime!)
+      if (!safariModeRef.current && newYearModeRef.current === 'none') {
+        if (activeLoc.region === 'SD' && player.state !== 'dead' && !frozenBodyRef.current) {
+          const { ambientChill } = computeSdColdFactor();
+          const shelterMult = isPhysicallySafeInShelter ? 0.55 : 1.0;
+          const chill = ambientChill * shelterMult;
+          const pcx = player.x + player.width / 2;
+          const pcy = player.y + player.height / 2;
+          let heatGain = 0;
+          for (const hs of activeEnv.heatSources) {
+            const radius = hs.radius ?? 155;
+            const dist = Math.hypot(pcx - hs.x, pcy - hs.y);
+            if (dist <= radius) {
+              const factor = 1 - (dist / radius) * 0.45;
+              heatGain = Math.max(heatGain, (hs.heatRate ?? 4.4) * factor);
+            }
+          }
+          player.warmth = Math.max(0, Math.min(100, player.warmth + (heatGain - chill) * delta));
+          if (player.warmth <= 0) {
+            player.hp = Math.max(0, player.hp - 0.16 * delta);
+            triggerCombatMusic('lizard');
+            if (player.hp <= 0) {
+              player.state = 'dead';
+              player.vy = -2.0;
+              setIsDead(true);
+              if (isMultiplayerActiveRef.current) freezeLocalPlayerBody('dead');
+              setLastAction(tr(settingsRef.current.language, 'freezeDeathReason'));
+              if (!isSoundMutedRef.current) soundEngine.playThunder();
+            }
+          }
+        } else {
+          player.warmth = Math.min(100, player.warmth + 14 * delta);
+        }
+      }
+
+      // Lethal Downpour (Outskirts SU) OR Freezing Blizzard Overtime (Snow Valley SD) upon cycle expiry
+      if (newYearModeRef.current === 'none' && cycleSecondsLeftRef.current <= 0) {
         localStormSeconds += delta;
-        setStormActive(true);
-        setStormSeconds(localStormSeconds);
+        syncStormUi(true, localStormSeconds);
         const stormIntensity = Math.min(1.0, localStormSeconds / 25.0);
-        soundEngine.setStormVolume(stormIntensity * 0.85);
+        if (activeRegionRef.current === 'SD') {
+          soundEngine.setStormVolume(stormIntensity * 0.45);
+        } else {
+          soundEngine.setStormVolume(stormIntensity * 0.85);
+        }
 
         if (safariModeRef.current) {
           if (localStormSeconds >= 32.0) {
@@ -4501,18 +5014,22 @@ export default function OutskirtsLocation({
             cycleSecondsLeftRef.current = nextDur;
             setCycleTotalDuration(nextDur);
             setCycleSecondsLeft(nextDur);
-            setStormActive(false);
-            setStormSeconds(0);
+            syncStormUi(false, 0);
             soundEngine.setStormVolume(0);
             cycleRoomItemsCache.current.clear();
             cycleLizardsRef.current.clear();
             lizardsInitializedForCycle = false;
-            ensureCycleLizardsInitialized();
-            ensureCycleAiSlugcatsInitialized(true);
+            ensureCycleLizardsInitialized(activeRegionRef.current);
+            ensureCycleAiSlugcatsInitialized(true, activeRegionRef.current);
             refreshActiveRoomLizard();
-            setLastAction('🌧️ Новий цикл екосистеми Сафарі розпочався!');
+            setLastAction(
+              activeRegionRef.current === 'SD'
+                ? '❄️ Новий цикл Сніжної долини розпочався!'
+                : '🌧️ Новий цикл екосистеми Сафарі розпочався!'
+            );
           }
         } else if (
+          activeRegionRef.current !== 'SD' &&
           !isPhysicallySafeInShelter &&
           !isPhysicallyInDen &&
           player.state !== 'dead' &&
@@ -4535,10 +5052,9 @@ export default function OutskirtsLocation({
           }
         }
       } else {
-        if (localStormSeconds > 0) {
+        if (localStormSeconds > 0 || lastUiStormActive) {
           localStormSeconds = 0;
-          setStormActive(false);
-          setStormSeconds(0);
+          syncStormUi(false, 0);
           soundEngine.setStormVolume(0);
         }
       }
@@ -4564,18 +5080,23 @@ export default function OutskirtsLocation({
               const reqX = pipeTransit.targetSpawnX;
               const reqY = pipeTransit.targetSpawnY;
               const exitDir = (reqX ?? targetLoc.playerSpawn.x) < (targetLoc.width / 2) ? 1 : -1;
+              const destRegion = getRegionByLocationId(targetLoc.id);
               pipeTransit = null;
               lastTransitTimestamp = performance.now();
               soundEngine.playPickup();
-              transitionToLocation(
-                targetLoc,
-                reqX,
-                reqY,
-                { vx: exitDir * 2.5, vy: -1.6 },
-                targetLoc.isShelterRoom
-                  ? 'Ви залізли у безпечне укриття для гібернації!'
-                  : `Ви перейшли у локацію: ${targetLoc.name}!`
-              );
+              if ((destRegion === 'SU' || destRegion === 'SD') && destRegion !== activeRegionRef.current) {
+                switchRegion(targetLoc, reqX, reqY, { vx: exitDir * 2.5, vy: -1.6 });
+              } else {
+                transitionToLocation(
+                  targetLoc,
+                  reqX,
+                  reqY,
+                  { vx: exitDir * 2.5, vy: -1.6 },
+                  targetLoc.isShelterRoom
+                    ? 'Ви залізли у безпечне укриття для гібернації!'
+                    : `Ви перейшли у локацію: ${targetLoc.name}!`
+                );
+              }
             } else {
               pipeTransit = null;
               lastTransitTimestamp = performance.now();
@@ -4810,7 +5331,7 @@ export default function OutskirtsLocation({
             (rp.stunTimer > 0 || rp.crouching) &&
             Math.hypot((player.x + 12) - (rp.x + 12), (player.y + 19) - (rp.y + 19)) < 44
           );
-          setNearbyPickupCandidate(pickupCand ? { id: pickupCand.id, name: pickupCand.name } : null);
+          syncPickupCandidateUi(pickupCand ? { id: pickupCand.id, name: pickupCand.name } : null);
 
           prevJumpPressed = ctrl.jump;
         } else if (player.state === 'sleeping' || isSpectatingRef.current) {
@@ -4905,6 +5426,60 @@ export default function OutskirtsLocation({
           }
         }
 
+        // Karma-5 Region Gate blast door barrier & hydraulic opening animation
+        if (gateWarnCooldown > 0) {
+          gateWarnCooldown = Math.max(0, gateWarnCooldown - delta);
+        }
+        if (activeEnv.isGateRoom && activeEnv.gateConfig) {
+          const gc = activeEnv.gateConfig;
+          const pxCenter = player.x + player.width / 2;
+          const approachingFromWest = pxCenter < gc.gateX;
+          const reqKarma = approachingFromWest ? gc.requiredKarmaEast : gc.requiredKarmaWest;
+          const hasKarma = safariModeRef.current || playerSaveRef.current.karma >= reqKarma;
+
+          if (Math.abs(pxCenter - gc.gateX) < 165) {
+            if (hasKarma) {
+              gateOpenProgress = Math.min(1, gateOpenProgress + delta * 0.75);
+              if (!gateSoundPlayed && gateOpenProgress > 0.12) {
+                gateSoundPlayed = true;
+                if (!isSoundMutedRef.current) soundEngine.playShelterDoor();
+                setLastAction(tr(settingsRef.current.language, 'gateKarmaUnlocked'));
+              }
+            } else {
+              gateOpenProgress = Math.max(0, gateOpenProgress - delta * 1.4);
+              if (Math.abs(pxCenter - gc.gateX) < 95 && gateWarnCooldown <= 0) {
+                gateWarnCooldown = 2.0;
+                setLastAction(tr(settingsRef.current.language, 'gateKarmaBlocked'));
+              }
+            }
+          } else if (Math.abs(pxCenter - gc.gateX) > 220) {
+            gateOpenProgress = Math.max(0, gateOpenProgress - delta * 0.65);
+            if (gateOpenProgress === 0) gateSoundPlayed = false;
+          }
+
+          if (gateOpenProgress < 0.72) {
+            const halfGateW = (gc.gateWidth ?? 34) / 2;
+            const dLeft = gc.gateX - halfGateW;
+            const dRight = gc.gateX + halfGateW;
+            const gapBottom = 480 - gateOpenProgress * 287;
+            if (player.y + player.height > 193 && player.y < gapBottom) {
+              if (player.x + player.width >= dLeft && (player.x + player.width - player.vx) <= dLeft + 10) {
+                player.x = dLeft - player.width;
+                player.vx = 0;
+              } else if (player.x <= dRight && (player.x - player.vx) >= dRight - 10) {
+                player.x = dRight;
+                player.vx = 0;
+              } else if (player.x + player.width > dLeft && player.x < dRight) {
+                player.x = approachingFromWest ? dLeft - player.width : dRight;
+                player.vx = 0;
+              }
+            }
+          }
+        } else {
+          gateOpenProgress = 0;
+          gateSoundPlayed = false;
+        }
+
         // Screen boundary collisions across dynamic room width & floor/ceiling
         if (player.x < 10) {
           player.x = 10;
@@ -4930,7 +5505,7 @@ export default function OutskirtsLocation({
           if (isHoldingSleep && player.isGrounded) {
             if (!hasReqFood && !isRainingNow) {
               shelterSleepTimer = 0;
-              setSleepProgress(0);
+              syncSleepProgressUi(0);
               if (sleepMsgCooldown <= 0) {
                 sleepMsgCooldown = 1.5;
                 setLastAction(`❌ Не можна спати! Заповніть обов'язкові ячейки їжі (${foodCountRef.current} / ${reqFood}).`);
@@ -4939,10 +5514,10 @@ export default function OutskirtsLocation({
               player.vx *= 0.5;
               const chargeSpeed = !hasReqFood && isRainingNow ? 3.2 : 1.0;
               shelterSleepTimer += delta * chargeSpeed;
-              setSleepProgress(Math.min(1, shelterSleepTimer / 1.5));
+              syncSleepProgressUi(Math.min(1, shelterSleepTimer / 1.5));
               if (shelterSleepTimer >= 1.5) {
                 shelterSleepTimer = 0;
-                setSleepProgress(0);
+                syncSleepProgressUi(0);
                 isHoldingSleepBtnRef.current = false;
                 setIsHoldingSleepBtn(false);
                 triggerHibernateRef.current?.();
@@ -4950,11 +5525,11 @@ export default function OutskirtsLocation({
             }
           } else {
             shelterSleepTimer = Math.max(0, shelterSleepTimer - delta * 2.5);
-            setSleepProgress(Math.min(1, shelterSleepTimer / 1.5));
+            syncSleepProgressUi(Math.min(1, shelterSleepTimer / 1.5));
           }
         } else {
           shelterSleepTimer = 0;
-          setSleepProgress(0);
+          syncSleepProgressUi(0);
         }
 
         // Rain World shortcut transit pipes check
@@ -5269,6 +5844,10 @@ export default function OutskirtsLocation({
             item.vy += 0.08;
             item.vx *= 0.998;
             item.rotation = Math.atan2(item.vy, item.vx);
+          } else if (item.type === 'snowball') {
+            item.vy += 0.18;
+            item.vx *= 0.996;
+            item.rotation += item.vx * 0.06;
           } else if (item.type === 'rock' || item.type === 'cherrybomb' || item.type === 'pearl') {
             item.vy += 0.22;
             item.vx *= 0.995;
@@ -5360,6 +5939,9 @@ export default function OutskirtsLocation({
                 const dmg = Math.round((isExpl ? 0.85 : 1.0) * cfg.outgoingDamageMult * lizHit.damageMult * 100) / 100;
                 const stun = roundToOneDecimal((isExpl ? 2.0 : 2.5) * cfg.outgoingStunMult * lizHit.stunMult);
                 soundEngine.playHit(isExpl ? 'explosive_spear' : 'spear');
+                if (item.thrownBy === 'player') {
+                  triggerCombatMusic('lizard');
+                }
                 if (isWorldAuthority()) {
                   const freedTarget = targetLiz.grabbedTarget;
                   const freedPeerId = targetLiz.grabbedPeerId;
@@ -5412,6 +5994,9 @@ export default function OutskirtsLocation({
                 const dmg = Math.round(0.2 * cfg.outgoingDamageMult * lizHit.damageMult * 100) / 100;
                 const stun = roundToOneDecimal(1.8 * cfg.outgoingStunMult * lizHit.stunMult);
                 soundEngine.playHit('rock');
+                if (item.thrownBy === 'player') {
+                  triggerCombatMusic('lizard');
+                }
                 if (isWorldAuthority()) {
                   const freedTarget = targetLiz.grabbedTarget;
                   const freedPeerId = targetLiz.grabbedPeerId;
@@ -5471,6 +6056,12 @@ export default function OutskirtsLocation({
               itemsToRemove.add(item.id);
               continue;
             }
+            if (item.type === 'snowball') {
+              applyHit(player, 'snowball', 0.5, 3.0, 3.0);
+              spawnSparks(item.x, item.y, 14, ['#ffffff', '#e0f2fe', '#7dd3fc'], 4.2);
+              itemsToRemove.add(item.id);
+              continue;
+            }
             applyHit(player, item.type as WeaponItemType);
             if (isSpearItem) {
               item.isAirborne = false;
@@ -5496,8 +6087,8 @@ export default function OutskirtsLocation({
             continue;
           }
 
-          // 2.5 Check collision with AI-Controlled Slugcats (Safari Mode)
-          if (safariModeRef.current) {
+          // 2.5 Check collision with AI-Controlled Slugcats (Safari Mode & New Year Bots Mode)
+          if (safariModeRef.current || newYearModeRef.current === 'bots') {
             let hitAiSlugcat = false;
             for (const ai of aiSlugcatsRef.current.values()) {
               if (ai.roomId !== activeLoc.id || ai.state === 'dead' || ai.pipeTransit || item.thrownBy === ai.id) continue;
@@ -5519,12 +6110,33 @@ export default function OutskirtsLocation({
                   itemsToRemove.add(item.id);
                   break;
                 }
+                if (item.type === 'snowball') {
+                  ai.applyProjectileHit('snowball', 0.5, 3.0);
+                  soundEngine.playHit('snowball');
+                  if (item.thrownBy === 'player') {
+                    triggerCombatMusic('pvp');
+                  }
+                  ai.vx += item.vx * 0.14;
+                  ai.vy = -2.2;
+                  spawnSparks(item.x, item.y, 14, ['#ffffff', '#e0f2fe', '#7dd3fc'], 4.2);
+                  itemsToRemove.add(item.id);
+                  if (item.thrownBy === 'player' && ai.state === 'dead') {
+                    setNewYearScore((prev) => ({ ...prev, kills: prev.kills + 1 }));
+                    setLastAction(`❄️ Ви нокаутували ${ai.name} сніжкою!`);
+                  } else {
+                    setLastAction(`❄️ Сніжка влучила у ${ai.name} (-0.5 HP, стан 3.0с)!`);
+                  }
+                  break;
+                }
                 const aiAttacker = item.thrownBy ? aiSlugcatsRef.current.get(item.thrownBy) : undefined;
                 const aCfg = aiAttacker ? SLUGCAT_CHARACTERS[aiAttacker.characterId] : charConfigRef.current;
                 const baseDmg = isSpearItem ? 1.0 : 0.01;
                 const baseStun = isSpearItem ? 1.8 : 1.2;
                 ai.applyProjectileHit(item.type as WeaponItemType, baseDmg * aCfg.outgoingDamageMult, baseStun * aCfg.outgoingStunMult);
                 soundEngine.playHit(item.type as WeaponItemType);
+                if (item.thrownBy === 'player') {
+                  triggerCombatMusic('pvp');
+                }
                 if (isSpearItem) {
                   item.isAirborne = false;
                   item.isStuck = true;
@@ -5584,6 +6196,14 @@ export default function OutskirtsLocation({
                 pvpCombatTimerRef.current = 60.0;
                 pvpTargetPeerIdRef.current = rp.id;
                 musicManager.playCategory('battle');
+                if (item.type === 'snowball') {
+                  soundEngine.playHit('snowball');
+                  nyPendingPeerHit.set(rp.id, performance.now());
+                  spawnSparks(item.x, item.y, 14, ['#ffffff', '#e0f2fe', '#7dd3fc'], 4.2);
+                  itemsToRemove.add(item.id);
+                  setLastAction(`❄️ Сніжка влучила у ${rp.name} (-0.5 HP, стан 3.0с)!`);
+                  break;
+                }
                 if (isSpearItem) {
                   item.isAirborne = false;
                   item.isStuck = true;
@@ -5612,6 +6232,13 @@ export default function OutskirtsLocation({
               if (item.x >= plat.x && item.x <= plat.x + plat.w && item.y >= plat.y && item.y <= plat.y + plat.h) {
                 if (item.type === 'cherrybomb') {
                   detonateExplosion(item.x, item.y, 130, 0.45, 4.5, 'cherrybomb', item.thrownBy);
+                  itemsToRemove.add(item.id);
+                  hitSolidWall = true;
+                  break;
+                }
+                if (item.type === 'snowball') {
+                  soundEngine.playHit('snowball');
+                  spawnSparks(item.x, item.y, 10, ['#ffffff', '#e0f2fe', '#7dd3fc'], 3.5);
                   itemsToRemove.add(item.id);
                   hitSolidWall = true;
                   break;
@@ -5675,6 +6302,12 @@ export default function OutskirtsLocation({
           itemsToRemove.add(item.id);
           continue;
         }
+        if (item.type === 'snowball' && item.isAirborne && (item.x <= 20 || item.x >= activeEnv.width - 20)) {
+          soundEngine.playHit('snowball');
+          spawnSparks(item.x, item.y, 10, ['#ffffff', '#e0f2fe', '#7dd3fc'], 3.4);
+          itemsToRemove.add(item.id);
+          continue;
+        }
         if (isSpearItem && item.isAirborne) {
           if (item.x <= 20 && item.vx < 0) {
             item.isStuck = true;
@@ -5726,6 +6359,12 @@ export default function OutskirtsLocation({
             itemsToRemove.add(item.id);
             continue;
           }
+          if (item.type === 'snowball' && item.isAirborne) {
+            soundEngine.playHit('snowball');
+            spawnSparks(item.x, item.y, 10, ['#ffffff', '#e0f2fe', '#7dd3fc'], 3.2);
+            itemsToRemove.add(item.id);
+            continue;
+          }
           if (isSpearItem && item.isAirborne && item.vy > 4.5) {
             item.isStuck = true;
             item.isAirborne = false;
@@ -5762,6 +6401,12 @@ export default function OutskirtsLocation({
                 item.y = plat.y - 2;
                 if (item.type === 'cherrybomb' && item.isAirborne) {
                   detonateExplosion(item.x, item.y, 130, 0.45, 4.5, 'cherrybomb', item.thrownBy);
+                  itemsToRemove.add(item.id);
+                  break;
+                }
+                if (item.type === 'snowball' && item.isAirborne) {
+                  soundEngine.playHit('snowball');
+                  spawnSparks(item.x, item.y, 10, ['#ffffff', '#e0f2fe', '#7dd3fc'], 3.2);
                   itemsToRemove.add(item.id);
                   break;
                 }
@@ -5802,6 +6447,42 @@ export default function OutskirtsLocation({
         syncRoomItemsCache();
         if (isWorldAuthority() && webRTCManager.remotePlayers.size > 0) {
           sendAuthoritativeItemsSync();
+        }
+      }
+
+      // New Year Arena: Auto-replenish scattered snowballs over time
+      if (newYearModeRef.current !== 'none' && isWorldAuthority()) {
+        nySnowballReplenishTimer += delta;
+        if (nySnowballReplenishTimer >= 2.8) {
+          nySnowballReplenishTimer = 0;
+          const templateSnowballs = (NEW_YEAR_ARENA_LOCATION.items || []).filter(it => it.type === 'snowball');
+          let addedCount = 0;
+          for (const cand of templateSnowballs) {
+            if (!items.some(it => it.id === cand.id)) {
+              items.push({
+                id: cand.id,
+                type: 'snowball',
+                x: cand.x,
+                y: cand.y,
+                vx: 0,
+                vy: 0,
+                rotation: 0,
+                isHeld: false,
+                isStuck: false,
+                isAirborne: false,
+                sleeping: true,
+              });
+              spawnSparks(cand.x, cand.y, 5, ['#ffffff', '#bae6fd'], 1.8);
+              addedCount++;
+              if (addedCount >= 4) break;
+            }
+          }
+          if (addedCount > 0) {
+            syncRoomItemsCache();
+            if (webRTCManager.remotePlayers.size > 0) {
+              sendAuthoritativeItemsSync();
+            }
+          }
         }
       }
 
@@ -5883,7 +6564,7 @@ export default function OutskirtsLocation({
         }
       }
 
-      if (safariModeRef.current) {
+      if (safariModeRef.current || newYearModeRef.current === 'bots') {
         for (const ai of aiSlugcatsRef.current.values()) {
           if (ai.roomId === activeLoc.id) {
             updateSkeleton(ai, t, delta);
@@ -6022,12 +6703,14 @@ export default function OutskirtsLocation({
       }
 
       // Sync state for React HUD telemetry + Safari Live Mini-Map & World Snapshot periodically
+      const isCompactViewport = window.innerWidth <= 920 || (navigator.maxTouchPoints > 0 && window.innerWidth <= 1100);
       telemetryThrottleTimer += delta;
-      const throttleTarget = safariModeRef.current ? 0.22 : 0.5;
+      const throttleTarget = safariModeRef.current ? (isCompactViewport ? 0.36 : 0.25) : (isCompactViewport ? 0.65 : 0.5);
       if (telemetryThrottleTimer > throttleTarget) {
         telemetryThrottleTimer = 0;
 
         if (safariModeRef.current) {
+          if (showSafariWorldMapRef.current || showHudMiniMapRef.current || showMapOverlayRef.current) {
           // Build unified live world snapshot (platforms + lizards + slugcats + items) across all rooms
           const snap: Record<string, SafariRoomSnapshot> = {};
           const ensureRoomSnap = (roomId: string): SafariRoomSnapshot => {
@@ -6076,9 +6759,11 @@ export default function OutskirtsLocation({
             });
           }
 
-          // Background rooms cached or baseline items
-          for (let i = 0; i < BUILTIN_LOCATIONS.length; i++) {
-            const bLoc = BUILTIN_LOCATIONS[i];
+          // Background rooms cached or baseline items (strictly scoped to active region)
+          const regionRoomsForSnap = getLocationsForRegion(activeRegionRef.current);
+          const snapLocations = activeLoc.isGateRoom ? [activeLoc, ...regionRoomsForSnap] : regionRoomsForSnap;
+          for (let i = 0; i < snapLocations.length; i++) {
+            const bLoc = snapLocations[i];
             if (bLoc.id === activeLoc.id) continue;
             const roomSnap = ensureRoomSnap(bLoc.id);
             const cached = cycleRoomItemsCache.current.get(bLoc.id);
@@ -6117,6 +6802,7 @@ export default function OutskirtsLocation({
             w: Math.round(Math.min(activeEnv.width, CANVAS_WIDTH / camZoom)),
             h: Math.round(Math.min(activeEnv.height, CANVAS_HEIGHT / camZoom)),
           });
+          }
 
           const sel = safariSelectedRef.current;
           if (!sel) {
@@ -6213,7 +6899,8 @@ export default function OutskirtsLocation({
             particles: sparks.length,
           });
 
-          setIsDead(player.state === 'dead');
+          syncWarmthUi(player.warmth);
+          syncDeadUi(player.state === 'dead');
         }
       }
 
@@ -6308,7 +6995,8 @@ export default function OutskirtsLocation({
 
       // ---------------- Drawing & Rendering ----------------
       const gfx = settingsRef.current.graphics;
-      const resScale = gfx.resolutionScale || 1;
+      const rawScale = gfx.resolutionScale || 1;
+      const resScale = isCompactViewport ? Math.min(rawScale, 0.85) : rawScale;
       const targetCanvasW = Math.round(CANVAS_WIDTH * resScale);
       const targetCanvasH = Math.round(CANVAS_HEIGHT * resScale);
       if (canvas.width !== targetCanvasW || canvas.height !== targetCanvasH) {
@@ -6328,42 +7016,198 @@ export default function OutskirtsLocation({
       ctx.scale(currentZoom, currentZoom);
       ctx.translate(-camera.x + shakeOffsetX, -camera.y + shakeOffsetY);
 
-      // 1. Storm sky background and depth fog gradients
-      ctx.fillStyle = '#1c1822';
-      ctx.fillRect(0, 0, activeEnv.width, activeEnv.height);
+      const viewMinX = camera.x - 140;
+      const viewMaxX = camera.x + viewW + 140;
+      const viewMinY = camera.y - 140;
+      const viewMaxY = camera.y + viewH + 140;
 
-      // Distant horizontal drooping wires
-      ctx.strokeStyle = '#2b2434';
+      // 1. Storm sky background and depth fog gradients (Winter Night Aurora for New Year Arena, or Alpine Snow Valley)
+      const isSnowVisualEnv = (activeEnv.snowSurfaceStyle || activeRegionRef.current === 'SD') && newYearModeRef.current === 'none';
+      if (newYearModeRef.current !== 'none') {
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, activeEnv.height);
+        skyGrad.addColorStop(0, '#071024');
+        skyGrad.addColorStop(0.5, '#10203d');
+        skyGrad.addColorStop(1, '#1a2f4d');
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, activeEnv.width, activeEnv.height);
+
+        // Soft aurora borealis ribbon
+        const auroraGrad = ctx.createLinearGradient(0, 40, activeEnv.width, 280);
+        auroraGrad.addColorStop(0, 'rgba(56, 189, 248, 0.08)');
+        auroraGrad.addColorStop(0.5, 'rgba(52, 211, 153, 0.14)');
+        auroraGrad.addColorStop(1, 'rgba(125, 211, 252, 0.08)');
+        ctx.fillStyle = auroraGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, 120);
+        for (let ax = 0; ax <= activeEnv.width; ax += 200) {
+          ctx.lineTo(ax, 125 + Math.sin(t * 0.4 + ax * 0.004) * 32);
+        }
+        ctx.lineTo(activeEnv.width, 260);
+        ctx.lineTo(0, 260);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp winter stars (batched + culled to viewport)
+        ctx.fillStyle = 'rgba(224, 242, 254, 0.72)';
+        ctx.beginPath();
+        for (let st = 0; st < 48; st++) {
+          const sx = (st * 211) % activeEnv.width;
+          const sy = 24 + ((st * 137) % 340);
+          if (sx < viewMinX || sx > viewMaxX || sy < viewMinY || sy > viewMaxY) continue;
+          const sz = Math.max(1.2, (0.8 + Math.sin(t * 1.8 + st) * 0.5) * 1.8);
+          ctx.rect(sx - sz * 0.5, sy - sz * 0.5, sz, sz);
+        }
+        ctx.fill();
+      } else if (isSnowVisualEnv) {
+        const sdSkyGrad = ctx.createLinearGradient(0, 0, 0, activeEnv.height);
+        sdSkyGrad.addColorStop(0, '#0b1424');
+        sdSkyGrad.addColorStop(0.45, '#15243b');
+        sdSkyGrad.addColorStop(1, '#223650');
+        ctx.fillStyle = sdSkyGrad;
+        ctx.fillRect(0, 0, activeEnv.width, activeEnv.height);
+
+        // Distant layered alpine peaks & snowy hills silhouette
+        ctx.fillStyle = 'rgba(15, 28, 48, 0.78)';
+        ctx.beginPath();
+        ctx.moveTo(0, activeEnv.height);
+        for (let mx = 0; mx <= activeEnv.width + 180; mx += 180) {
+          const peakOffset = Math.sin(mx * 0.0038) * 95 + Math.cos(mx * 0.009) * 42;
+          ctx.lineTo(mx, activeEnv.height * 0.56 - peakOffset);
+        }
+        ctx.lineTo(activeEnv.width, activeEnv.height);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(24, 41, 66, 0.55)';
+        ctx.beginPath();
+        ctx.moveTo(0, activeEnv.height);
+        for (let hx = 0; hx <= activeEnv.width + 140; hx += 140) {
+          const hillOffset = Math.cos(hx * 0.0045 + 1.2) * 58;
+          ctx.lineTo(hx, activeEnv.height * 0.7 - hillOffset);
+        }
+        ctx.lineTo(activeEnv.width, activeEnv.height);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#1c1822';
+        ctx.fillRect(0, 0, activeEnv.width, activeEnv.height);
+      }
+
+      // Distant horizontal drooping wires (+ festive colored bulbs in New Year Arena)
+      ctx.strokeStyle = newYearModeRef.current !== 'none' ? '#334155' : (isSnowVisualEnv ? '#263449' : '#2b2434');
       ctx.lineWidth = 1.0;
+      const bulbColors = ['#ef4444', '#22c55e', '#fbbf24', '#38bdf8', '#ec4899'];
       for (let yLevel = 60; yLevel < activeEnv.height - 120; yLevel += 90) {
+        if (yLevel + 55 < viewMinY || yLevel - 25 > viewMaxY) continue;
         ctx.beginPath();
         ctx.moveTo(0, yLevel);
         ctx.quadraticCurveTo(activeEnv.width / 2, yLevel + 45, activeEnv.width, yLevel - 15);
         ctx.stroke();
+
+        if (newYearModeRef.current !== 'none') {
+          for (let bx = 90; bx < activeEnv.width - 90; bx += 110) {
+            if (bx < viewMinX || bx > viewMaxX) continue;
+            const u = bx / activeEnv.width;
+            const by = (1 - u) * (1 - u) * yLevel + 2 * (1 - u) * u * (yLevel + 45) + u * u * (yLevel - 15);
+            const cIdx = (Math.floor(bx / 110) + Math.floor(yLevel / 90)) % bulbColors.length;
+            const pulse = 0.65 + 0.35 * Math.sin(t * 2.5 + bx * 0.03 + yLevel);
+            ctx.fillStyle = bulbColors[cIdx];
+            ctx.globalAlpha = pulse;
+            ctx.beginPath();
+            ctx.arc(bx, by + 3, 2.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        }
       }
 
       // Distant industrial girders silhouetted across full room span
-      ctx.fillStyle = '#221d2a';
+      ctx.fillStyle = newYearModeRef.current !== 'none' ? '#13233f' : (isSnowVisualEnv ? '#142136' : '#221d2a');
       for (let gx = 100; gx < activeEnv.width - 90; gx += 540) {
-        const topY = (Math.floor(gx / 540) % 2 === 0) ? 70 : 35;
         const gw = (Math.floor(gx / 540) % 2 === 0) ? 50 : 62;
+        if (gx + gw < viewMinX || gx > viewMaxX) continue;
+        const topY = (Math.floor(gx / 540) % 2 === 0) ? 70 : 35;
         ctx.fillRect(gx, topY, gw, activeEnv.height - topY);
       }
 
       // Faint background masonry block silhouettes
       for (let bx = 340; bx < activeEnv.width - 260; bx += 680) {
+        if (bx + 280 < viewMinX || bx > viewMaxX) continue;
         const startY = activeEnv.height > 900 ? 220 : 180;
         for (let by = startY; by < activeEnv.height - 260; by += 440) {
-          ctx.fillStyle = '#262030';
+          if (by + 100 < viewMinY || by > viewMaxY) continue;
+          ctx.fillStyle = newYearModeRef.current !== 'none' ? '#162947' : (isSnowVisualEnv ? '#192942' : '#262030');
           ctx.fillRect(bx, by, 280, 100);
-          ctx.strokeStyle = '#32293e';
+          ctx.strokeStyle = newYearModeRef.current !== 'none' ? '#243e63' : (isSnowVisualEnv ? '#294061' : '#32293e');
           ctx.lineWidth = 4;
           ctx.strokeRect(bx, by, 280, 100);
         }
       }
 
-      // 2. Render Climbing Poles
-      activeEnv.poles.forEach((pole) => {
+      // Central Decorated New Year Pine Tree on Arena Plaza (x = 1200, base y = 760)
+      if (newYearModeRef.current !== 'none') {
+        ctx.save();
+        const tx = 1200;
+        const ty = 760;
+        // Trunk
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(tx - 10, ty - 28, 20, 28);
+        // Pine tiers
+        const tiers = [
+          { w: 72, top: ty - 86, bot: ty - 24, col: '#065f46' },
+          { w: 56, top: ty - 126, bot: ty - 68, col: '#047857' },
+          { w: 40, top: ty - 160, bot: ty - 108, col: '#059669' },
+        ];
+        tiers.forEach((tr) => {
+          ctx.fillStyle = tr.col;
+          ctx.beginPath();
+          ctx.moveTo(tx, tr.top);
+          ctx.lineTo(tx - tr.w, tr.bot);
+          ctx.lineTo(tx + tr.w, tr.bot);
+          ctx.closePath();
+          ctx.fill();
+          // Snow edge
+          ctx.strokeStyle = 'rgba(224, 242, 254, 0.72)';
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+        });
+        // Glowing star on top
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(tx, ty - 165, 7 + Math.sin(t * 3.5) * 1.2, 0, Math.PI * 2);
+        ctx.fill();
+        // Tree baubles
+        const ornaments = [
+          { x: tx - 26, y: ty - 42, c: '#ef4444' },
+          { x: tx + 24, y: ty - 45, c: '#38bdf8' },
+          { x: tx - 14, y: ty - 82, c: '#fbbf24' },
+          { x: tx + 18, y: ty - 88, c: '#ec4899' },
+          { x: tx, y: ty - 122, c: '#f87171' },
+        ];
+        ornaments.forEach((o, oi) => {
+          ctx.fillStyle = o.c;
+          ctx.globalAlpha = 0.78 + 0.22 * Math.sin(t * 3 + oi);
+          ctx.beginPath();
+          ctx.arc(o.x, o.y, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.globalAlpha = 1;
+        // Gift boxes under the tree
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(tx - 44, ty - 18, 22, 18);
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(tx - 35, ty - 18, 4, 18);
+        ctx.fillStyle = '#0284c7';
+        ctx.fillRect(tx + 22, ty - 16, 20, 16);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(tx + 30, ty - 16, 4, 16);
+        ctx.restore();
+      }
+
+      // 2. Render Climbing Poles (viewport culled)
+      for (let pi = 0; pi < activeEnv.poles.length; pi++) {
+        const pole = activeEnv.poles[pi];
+        if (pole.x < viewMinX || pole.x > viewMaxX || pole.yMax < viewMinY || pole.yMin > viewMaxY) continue;
         ctx.strokeStyle = '#0e0b12';
         ctx.lineWidth = 7;
         ctx.beginPath();
@@ -6380,16 +7224,22 @@ export default function OutskirtsLocation({
 
         ctx.strokeStyle = '#1a141b';
         ctx.lineWidth = 3;
-        for (let py = pole.yMin + 20; py < pole.yMax; py += 35) {
-          ctx.beginPath();
+        const rungStart = Math.max(pole.yMin + 20, Math.floor((viewMinY - pole.yMin) / 35) * 35 + pole.yMin + 20);
+        const rungEnd = Math.min(pole.yMax, viewMaxY);
+        ctx.beginPath();
+        for (let py = rungStart; py < rungEnd; py += 35) {
           ctx.moveTo(pole.x - 5, py);
           ctx.lineTo(pole.x + 5, py);
-          ctx.stroke();
         }
-      });
+        ctx.stroke();
+      }
 
-      // 3. Draw All Geometric Platforms & Ancient Monoliths
-      activeEnv.platforms.forEach((plat) => {
+      // 3. Draw Visible Geometric Platforms & Ancient Monoliths (viewport culled)
+      for (let pli = 0; pli < activeEnv.platforms.length; pli++) {
+        const plat = activeEnv.platforms[pli];
+        if (plat.x + plat.w < viewMinX || plat.x > viewMaxX || plat.y + plat.h < viewMinY || plat.y > viewMaxY) {
+          continue;
+        }
         if (plat.type === 'concrete') {
           ctx.fillStyle = '#14111a';
           ctx.fillRect(plat.x, plat.y, plat.w, plat.h);
@@ -6501,10 +7351,22 @@ export default function OutskirtsLocation({
             ctx.fillText(plat.label, plat.x + plat.w / 2, plat.y + plat.h - 8);
           }
         }
-      });
+        if ((newYearModeRef.current !== 'none' || isSnowVisualEnv) && (plat.type === 'concrete' || plat.type === 'metal' || plat.type === 'pipe')) {
+          ctx.fillStyle = '#e0f2fe';
+          ctx.fillRect(plat.x, plat.y - 3, plat.w, 4);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+          ctx.fillRect(plat.x + 2, plat.y - 4, Math.max(0, plat.w - 4), 2);
+        }
+      }
 
-      // 3.1 Draw Transit Shortcut Pipes (Unified clean portals & conduits)
-      activeEnv.transitPipes.forEach((pipe, idx) => {
+      // 3.1 Draw Transit Shortcut Pipes (Unified clean portals & conduits, viewport culled)
+      for (let idx = 0; idx < activeEnv.transitPipes.length; idx++) {
+        const pipe = activeEnv.transitPipes[idx];
+        const pMinX = Math.min(pipe.startX, pipe.endX) - 60;
+        const pMaxX = Math.max(pipe.startX, pipe.endX) + 60;
+        const pMinY = Math.min(pipe.startY, pipe.endY) - 60;
+        const pMaxY = Math.max(pipe.startY, pipe.endY) + 60;
+        if (pMaxX < viewMinX || pMinX > viewMaxX || pMaxY < viewMinY || pMinY > viewMaxY) continue;
         ctx.save();
         const isInterRoom = !!pipe.targetLocationId;
         const isShelter = !!pipe.isShelterPipe;
@@ -6617,36 +7479,210 @@ export default function OutskirtsLocation({
         }
 
         ctx.restore();
-      });
+      }
 
-      // 4. Glow Grass (Worm Grass)
-      if (gfx.particles) {
-        const groundFloorY = activeEnv.floorY;
-        ctx.strokeStyle = '#12411e';
-        ctx.lineWidth = 2.0;
-        ctx.beginPath();
-        for (let i = 0; i < activeEnv.wormGrasses.length; i++) {
-          const grass = activeEnv.wormGrasses[i];
-          const sway = Math.sin(t * grass.swaySpeed + grass.phase) * 6;
-          ctx.moveTo(grass.x, groundFloorY);
-          ctx.quadraticCurveTo(
-            grass.x + sway * 0.4,
-            groundFloorY - grass.height * 0.5,
-            grass.x + sway,
-            groundFloorY - grass.height
-          );
+      // 3.2 Draw Rain World-style Iron-Caged Lanterns (Warmth Sources, viewport culled)
+      if (activeEnv.heatSources.length > 0) {
+        const lateCycleChillDim =
+          activeRegionRef.current === 'SD'
+            ? (localStormSeconds > 0 ? 0.55 : Math.max(0.7, 1 - Math.max(0, 1 - cycleSecondsLeftRef.current / Math.max(1, cycleTotalDurationRef.current)) * 0.25))
+            : 1;
+        for (const hs of activeEnv.heatSources) {
+          if (hs.x + hs.radius < viewMinX || hs.x - hs.radius > viewMaxX || hs.y + hs.radius < viewMinY || hs.y - hs.radius > viewMaxY) {
+            continue;
+          }
+          ctx.save();
+          const pulse = Math.sin(t * 5.2 + hs.x * 0.05) * 3.5;
+
+          // Warm orange radial light halo
+          if (gfx.glowEffects) {
+            const haloR = hs.radius * 0.72 * lateCycleChillDim + pulse;
+            const haloGrad = ctx.createRadialGradient(hs.x, hs.y, 4, hs.x, hs.y, Math.max(24, haloR));
+            haloGrad.addColorStop(0, `rgba(251, 146, 60, ${0.42 * lateCycleChillDim})`);
+            haloGrad.addColorStop(0.42, `rgba(249, 115, 22, ${0.18 * lateCycleChillDim})`);
+            haloGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+            ctx.fillStyle = haloGrad;
+            ctx.beginPath();
+            ctx.arc(hs.x, hs.y, Math.max(24, haloR), 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          if (hs.mount === 'hanging') {
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 2.5;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(hs.x, hs.y - 82);
+            ctx.lineTo(hs.x, hs.y - 16);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          } else {
+            // Iron lamp post standing in snow
+            ctx.strokeStyle = '#1e293b';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.moveTo(hs.x, hs.y + 49);
+            ctx.lineTo(hs.x, hs.y - 20);
+            ctx.stroke();
+
+            ctx.strokeStyle = '#475569';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(hs.x - 8, hs.y + 49);
+            ctx.lineTo(hs.x + 8, hs.y + 49);
+            ctx.stroke();
+          }
+
+          // Top suspension ring
+          ctx.strokeStyle = '#475569';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(hs.x, hs.y - 15, 3.2, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Glowing amber Rain World flame core
+          const coreGrad = ctx.createRadialGradient(hs.x, hs.y, 1, hs.x, hs.y, 11);
+          coreGrad.addColorStop(0, '#fffbeb');
+          coreGrad.addColorStop(0.45, '#fde047');
+          coreGrad.addColorStop(0.85, '#f97316');
+          coreGrad.addColorStop(1, 'rgba(234, 88, 12, 0)');
+          ctx.fillStyle = coreGrad;
+          ctx.beginPath();
+          ctx.arc(hs.x, hs.y, 11 + pulse * 0.25, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Octagonal iron cage housing & vertical ribs
+          ctx.strokeStyle = '#1e293b';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(hs.x - 7, hs.y - 11);
+          ctx.lineTo(hs.x + 7, hs.y - 11);
+          ctx.lineTo(hs.x + 11, hs.y - 3);
+          ctx.lineTo(hs.x + 9, hs.y + 9);
+          ctx.lineTo(hs.x, hs.y + 15);
+          ctx.lineTo(hs.x - 9, hs.y + 9);
+          ctx.lineTo(hs.x - 11, hs.y - 3);
+          ctx.closePath();
+          ctx.stroke();
+
+          // Inner cage ribs & cap
+          ctx.strokeStyle = '#475569';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(hs.x - 4, hs.y - 11);
+          ctx.lineTo(hs.x - 3, hs.y + 11);
+          ctx.moveTo(hs.x + 4, hs.y - 11);
+          ctx.lineTo(hs.x + 3, hs.y + 11);
+          ctx.moveTo(hs.x - 10, hs.y + 1);
+          ctx.lineTo(hs.x + 10, hs.y + 1);
+          ctx.stroke();
+
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(hs.x - 8, hs.y - 13, 16, 4);
+
+          // Rising heat shimmer sparks
+          if (gfx.particles) {
+            ctx.fillStyle = 'rgba(253, 186, 116, 0.75)';
+            for (let m = 0; m < 3; m++) {
+              const mp = ((t * 0.8 + m * 0.33 + hs.x * 0.01) % 1);
+              const mx = hs.x + Math.sin(t * 4 + m * 2.1) * 5;
+              const my = hs.y - 14 - mp * 18;
+              ctx.globalAlpha = 1 - mp;
+              ctx.beginPath();
+              ctx.arc(mx, my, 1.3, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          ctx.restore();
         }
+      }
+
+      // 3.3 Draw Karma-5 Region Gate Blast Door & Karma V Indicator
+      if (activeEnv.isGateRoom && activeEnv.gateConfig) {
+        const gc = activeEnv.gateConfig;
+        const gateW = gc.gateWidth ?? 34;
+        const dLeft = gc.gateX - gateW / 2;
+        const doorBottom = 480 - gateOpenProgress * 287;
+        const doorH = Math.max(10, doorBottom - 193);
+        const karmaUnlocked = safariModeRef.current || playerSaveRef.current.karma >= gc.requiredKarmaEast;
+
+        ctx.save();
+        // Vertical frame rails
+        ctx.fillStyle = '#090d16';
+        ctx.fillRect(dLeft - 6, 193, 6, 287);
+        ctx.fillRect(dLeft + gateW, 193, 6, 287);
+
+        // Moving steel blast gate leaf
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(dLeft, 193, gateW, doorH);
+        ctx.strokeStyle = karmaUnlocked ? '#38bdf8' : '#475569';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(dLeft, 193, gateW, doorH);
+
+        // Heavy segmented hydraulic bars on blast door
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2;
+        for (let sy = 215; sy < doorBottom - 10; sy += 28) {
+          ctx.beginPath();
+          ctx.moveTo(dLeft + 2, sy);
+          ctx.lineTo(dLeft + gateW - 2, sy);
+          ctx.stroke();
+        }
+
+        // Glow line along bottom seal
+        ctx.fillStyle = gateOpenProgress > 0.72 ? '#34d399' : (karmaUnlocked ? '#38bdf8' : '#ef4444');
+        ctx.fillRect(dLeft + 2, doorBottom - 4, gateW - 4, 4);
+
+        // Karma V Medallion mounted on gate header
+        const emblemY = 148;
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = karmaUnlocked ? '#38bdf8' : '#f87171';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(gc.gateX, emblemY, 21, 0, Math.PI * 2);
+        ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = '#22c55e';
-        ctx.beginPath();
-        for (let i = 0; i < activeEnv.wormGrasses.length; i++) {
-          const grass = activeEnv.wormGrasses[i];
-          const sway = Math.sin(t * grass.swaySpeed + grass.phase) * 6;
-          ctx.moveTo(grass.x + sway + 2.5, groundFloorY - grass.height);
-          ctx.arc(grass.x + sway, groundFloorY - grass.height, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = karmaUnlocked ? '#e0f2fe' : '#fca5a5';
+        ctx.font = 'bold 18px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('V', gc.gateX, emblemY + 1);
+        ctx.restore();
+      }
+
+      // 4. Glow Grass (Worm Grass, viewport culled)
+      if (gfx.particles && activeEnv.wormGrasses.length > 0) {
+        const groundFloorY = activeEnv.floorY;
+        if (groundFloorY >= viewMinY - 40 && groundFloorY - 40 <= viewMaxY) {
+          ctx.strokeStyle = '#12411e';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          for (let i = 0; i < activeEnv.wormGrasses.length; i++) {
+            const grass = activeEnv.wormGrasses[i];
+            if (grass.x < viewMinX || grass.x > viewMaxX) continue;
+            const sway = Math.sin(t * grass.swaySpeed + grass.phase) * 6;
+            ctx.moveTo(grass.x, groundFloorY);
+            ctx.quadraticCurveTo(
+              grass.x + sway * 0.4,
+              groundFloorY - grass.height * 0.5,
+              grass.x + sway,
+              groundFloorY - grass.height
+            );
+          }
+          ctx.stroke();
+
+          ctx.fillStyle = '#22c55e';
+          ctx.beginPath();
+          for (let i = 0; i < activeEnv.wormGrasses.length; i++) {
+            const grass = activeEnv.wormGrasses[i];
+            if (grass.x < viewMinX || grass.x > viewMaxX) continue;
+            const sway = Math.sin(t * grass.swaySpeed + grass.phase) * 6;
+            ctx.moveTo(grass.x + sway + 2.5, groundFloorY - grass.height);
+            ctx.arc(grass.x + sway, groundFloorY - grass.height, 2.5, 0, Math.PI * 2);
+          }
+          ctx.fill();
         }
-        ctx.fill();
       }
 
       // 5. Draw World Items (Spears, Stones, Berries) with Frustum / Viewport Culling
@@ -6727,11 +7763,15 @@ export default function OutskirtsLocation({
           const transitAngle = Math.atan2(pipeTransit.endY - pipeTransit.startY, pipeTransit.endX - pipeTransit.startX);
 
           ctx.save();
-          ctx.fillStyle = charConfigRef.current.bodyColorTop;
           if (gfx.glowEffects) {
-            ctx.shadowColor = pipeTransit.isShelter ? '#38bdf8' : '#34d399';
-            ctx.shadowBlur = 12;
+            ctx.globalAlpha = 0.28;
+            ctx.fillStyle = pipeTransit.isShelter ? '#38bdf8' : '#34d399';
+            ctx.beginPath();
+            ctx.ellipse(curX, curY, 15, 11, transitAngle, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
           }
+          ctx.fillStyle = charConfigRef.current.bodyColorTop;
           ctx.beginPath();
           ctx.ellipse(curX, curY, 11, 7, transitAngle, 0, Math.PI * 2);
           ctx.fill();
@@ -6769,8 +7809,8 @@ export default function OutskirtsLocation({
         }
       }
 
-      // 7.08 Draw AI-Controlled Slugcats & Safari Selection/Possession Reticle (Safari Mode Only)
-      if (safariModeRef.current) {
+      // 7.08 Draw AI-Controlled Slugcats & Safari Selection/Possession Reticle
+      if (safariModeRef.current || newYearModeRef.current === 'bots') {
         for (const ai of aiSlugcatsRef.current.values()) {
           if (ai.roomId !== activeLoc.id) continue;
           if (ai.pipeTransit) {
@@ -6789,7 +7829,7 @@ export default function OutskirtsLocation({
           }
         }
 
-        const sel = safariSelectedRef.current;
+        const sel = safariModeRef.current ? safariSelectedRef.current : null;
         if (sel) {
           let rx = 0;
           let ry = 0;
@@ -6882,8 +7922,100 @@ export default function OutskirtsLocation({
         ctx.restore();
       }
 
-      // Lethal Downpour storm visual rendering on canvas
-      if (localStormSeconds > 0) {
+      // Festive Snowfall in New Year Arena (batched for smooth 60 FPS on mobile)
+      if (newYearModeRef.current !== 'none' && gfx.particles) {
+        const flakeCount = isCompactViewport ? 38 : 68;
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.78)';
+        ctx.beginPath();
+        for (let s = 0; s < flakeCount; s += 3) {
+          const drift = Math.sin(t * 0.9 + s * 1.3) * 14;
+          const fx = camera.x + ((s * 67 + t * (12 + (s % 4) * 4) + drift + viewW * 4) % viewW);
+          const fy = camera.y + ((s * 43 + t * (26 + (s % 5) * 6)) % viewH);
+          const sz = 2.6 + (s % 3) * 1.2;
+          ctx.rect(fx - sz * 0.5, fy - sz * 0.5, sz, sz);
+        }
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.beginPath();
+        for (let s = 0; s < flakeCount; s++) {
+          if (s % 3 === 0) continue;
+          const drift = Math.sin(t * 0.9 + s * 1.3) * 14;
+          const fx = camera.x + ((s * 67 + t * (12 + (s % 4) * 4) + drift + viewW * 4) % viewW);
+          const fy = camera.y + ((s * 43 + t * (26 + (s % 5) * 6)) % viewH);
+          const sz = 2.6 + (s % 3) * 1.2;
+          ctx.rect(fx - sz * 0.5, fy - sz * 0.5, sz, sz);
+        }
+        ctx.fill();
+      }
+
+      // Continuous Snowfall & Late-Cycle Blizzard Overtime in Snow Valley (and Gate Room)
+      if (newYearModeRef.current === 'none' && (activeEnv.region === 'SD' || activeEnv.isGateRoom)) {
+        const cycleProg = Math.max(0, Math.min(1, 1 - cycleSecondsLeftRef.current / Math.max(1, cycleTotalDurationRef.current)));
+        const blizzardOvertime = activeRegionRef.current === 'SD' && localStormSeconds > 0
+          ? Math.min(1, 0.45 + localStormSeconds / 22)
+          : 0;
+
+        ctx.save();
+        // Cold sky mist thickening as cycle deepens or blizzard hits
+        const chillFogAlpha = blizzardOvertime > 0
+          ? 0.24 + blizzardOvertime * 0.48
+          : 0.04 + cycleProg * 0.14;
+        ctx.fillStyle = blizzardOvertime > 0
+          ? `rgba(12, 24, 46, ${chillFogAlpha})`
+          : `rgba(186, 230, 253, ${chillFogAlpha * 0.45})`;
+        ctx.fillRect(camera.x - 20, camera.y - 20, viewW + 40, viewH + 40);
+
+        if (gfx.particles) {
+          const baseFlakes = activeEnv.isGateRoom ? 32 : 52;
+          const rawTotalFlakes = Math.floor(baseFlakes + cycleProg * 48 + blizzardOvertime * 105);
+          const totalFlakes = isCompactViewport ? Math.ceil(rawTotalFlakes * 0.55) : rawTotalFlakes;
+          const windX = 22 + cycleProg * 42 + blizzardOvertime * 140;
+          const fallY = 34 + cycleProg * 28 + blizzardOvertime * 68;
+
+          ctx.fillStyle = 'rgba(186, 230, 253, 0.8)';
+          ctx.beginPath();
+          for (let s = 0; s < totalFlakes; s += 4) {
+            const sway = Math.sin(t * 1.4 + s * 1.1) * 10;
+            const fx = camera.x + ((s * 61 + viewW * 8 - t * (windX + (s % 5) * 9) + sway) % (viewW + 40)) - 20;
+            const fy = camera.y + ((s * 37 + t * (fallY + (s % 4) * 8)) % (viewH + 20)) - 10;
+            const sz = 2.4 + (s % 3) * 1.2;
+            ctx.rect(fx - sz * 0.5, fy - sz * 0.5, sz, sz);
+          }
+          ctx.fill();
+
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+          ctx.beginPath();
+          for (let s = 0; s < totalFlakes; s++) {
+            if (s % 4 === 0) continue;
+            const sway = Math.sin(t * 1.4 + s * 1.1) * 10;
+            const fx = camera.x + ((s * 61 + viewW * 8 - t * (windX + (s % 5) * 9) + sway) % (viewW + 40)) - 20;
+            const fy = camera.y + ((s * 37 + t * (fallY + (s % 4) * 8)) % (viewH + 20)) - 10;
+            const sz = 2.4 + (s % 3) * 1.2;
+            ctx.rect(fx - sz * 0.5, fy - sz * 0.5, sz, sz);
+          }
+          ctx.fill();
+
+          if (blizzardOvertime > 0.15) {
+            ctx.strokeStyle = `rgba(224, 242, 254, ${0.14 + blizzardOvertime * 0.34})`;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            const rawGustCount = Math.floor(32 + blizzardOvertime * 68);
+            const gustCount = isCompactViewport ? Math.ceil(rawGustCount * 0.55) : rawGustCount;
+            for (let g = 0; g < gustCount; g++) {
+              const gx = camera.x + ((g * 83 + viewW * 12 - t * 340) % (viewW + 120)) - 60;
+              const gy = camera.y + ((g * 53 + t * 95) % viewH);
+              ctx.moveTo(gx, gy);
+              ctx.lineTo(gx - 28 - blizzardOvertime * 24, gy + 12);
+            }
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      // Lethal Downpour storm visual rendering on canvas (Outskirts SU only)
+      if (localStormSeconds > 0 && newYearModeRef.current === 'none' && activeRegionRef.current !== 'SD') {
         const intensity = Math.min(1.0, localStormSeconds / 25.0);
         ctx.save();
         ctx.fillStyle = `rgba(3, 7, 18, ${Math.min(0.82, 0.15 + intensity * 0.67)})`;
@@ -6922,16 +8054,28 @@ export default function OutskirtsLocation({
       // Restore camera zoom & position
       ctx.restore();
 
+      // Screen-space icy frost vignette when Slugcat is freezing in Snow Valley
+      if (!safariModeRef.current && activeRegionRef.current === 'SD' && newYearModeRef.current === 'none' && player.warmth < 58) {
+        const frostStrength = Math.min(1, (58 - player.warmth) / 58);
+        const frostGrad = ctx.createRadialGradient(
+          CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2, Math.min(CANVAS_WIDTH, CANVAS_HEIGHT) * 0.25,
+          CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2, Math.max(CANVAS_WIDTH, CANVAS_HEIGHT) * 0.7
+        );
+        frostGrad.addColorStop(0, 'rgba(186, 230, 253, 0)');
+        frostGrad.addColorStop(1, `rgba(125, 211, 252, ${(frostStrength * 0.45).toFixed(3)})`);
+        ctx.fillStyle = frostGrad;
+        ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      }
+
       // Full screen-space flash overlay for lightning storm
       if (isFlashingRef.current && gfx.rainEffects) {
         ctx.fillStyle = 'rgba(235, 240, 255, 0.45)';
         ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
       }
 
-      animId = requestAnimationFrame(tick);
     };
 
-    tick();
+    animId = requestAnimationFrame(tick);
 
     return () => {
       syncRoomItemsCache();
@@ -7380,6 +8524,29 @@ export default function OutskirtsLocation({
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.arc(-1.6, -2.4, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (item.type === 'snowball') {
+      // Packed Snowball (0.5 DMG, 3.0s stun, shatters on impact)
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
+      ctx.beginPath();
+      ctx.ellipse(0, 6, 7.5, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const snowGrad = ctx.createRadialGradient(-2.2, -2.2, 1, 0, 0, 8.5);
+      snowGrad.addColorStop(0, '#ffffff');
+      snowGrad.addColorStop(0.65, '#e0f2fe');
+      snowGrad.addColorStop(1, '#7dd3fc');
+      ctx.fillStyle = snowGrad;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-2.5, -2.5, 1.8, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -8087,39 +9254,59 @@ export default function OutskirtsLocation({
 
   triggerHibernateRef.current = handleHibernate;
 
-  const SAFARI_MAP_NODES: Record<string, { x: number; y: number; code: string; kind: 'region' | 'shelter' | 'den'; isHuge?: boolean }> = {
-    'chimney-canopy': { x: 580, y: 90, code: 'SU_C01', kind: 'region' },
-    'shelter-chimney': { x: 765, y: 52, code: 'S05', kind: 'shelter' },
-    'industrial-complex': { x: 285, y: 130, code: 'SU_B01', kind: 'region' },
+  const SAFARI_MAP_NODES_SU: Record<string, { x: number; y: number; code: string; kind: 'region' | 'shelter' | 'den'; isHuge?: boolean }> = {
+    'chimney-canopy': { x: 560, y: 90, code: 'SU_C01', kind: 'region' },
+    'shelter-chimney': { x: 740, y: 52, code: 'S05', kind: 'shelter' },
+    'industrial-complex': { x: 280, y: 130, code: 'SU_B01', kind: 'region' },
     'shelter-industrial': { x: 90, y: 62, code: 'S03', kind: 'shelter' },
-    'shaded-citadel': { x: 875, y: 165, code: 'SU_C02', kind: 'region' },
-    'shelter-shaded': { x: 1065, y: 92, code: 'S06', kind: 'shelter' },
+    'shaded-citadel': { x: 835, y: 165, code: 'SU_C02', kind: 'region' },
+    'shelter-shaded': { x: 1015, y: 92, code: 'S06', kind: 'shelter' },
 
-    'outskirts-default': { x: 275, y: 305, code: 'SU_A01', kind: 'region' },
+    'outskirts-default': { x: 265, y: 305, code: 'SU_A01', kind: 'region' },
     'shelter-outskirts': { x: 86, y: 225, code: 'S01', kind: 'shelter' },
     'lizard-den-outskirts': { x: 86, y: 365, code: 'DEN1', kind: 'den' },
 
-    'outskirts-great-hall': { x: 580, y: 305, code: 'SU_H01', kind: 'region', isHuge: true },
-    'lizard-den-hall': { x: 580, y: 445, code: 'DEN2', kind: 'den' },
+    'outskirts-great-hall': { x: 550, y: 305, code: 'SU_H01', kind: 'region', isHuge: true },
+    'lizard-den-hall': { x: 550, y: 445, code: 'DEN2', kind: 'den' },
 
-    'outskirts-bridge': { x: 875, y: 320, code: 'SU_D02', kind: 'region' },
-    'outskirts-east-gate': { x: 1065, y: 320, code: 'SU_E01', kind: 'region' },
-    'lizard-den-east': { x: 1065, y: 455, code: 'DEN3', kind: 'den' },
+    'outskirts-bridge': { x: 825, y: 320, code: 'SU_D02', kind: 'region' },
+    'outskirts-east-gate': { x: 985, y: 320, code: 'SU_E01', kind: 'region' },
+    'lizard-den-east': { x: 985, y: 455, code: 'DEN3', kind: 'den' },
+    'gate-su-sd': { x: 1112, y: 320, code: 'GATE', kind: 'region' },
 
-    'drainage-system': { x: 275, y: 480, code: 'SU_A02', kind: 'region' },
+    'drainage-system': { x: 265, y: 480, code: 'SU_A02', kind: 'region' },
     'shelter-drainage': { x: 86, y: 515, code: 'S02', kind: 'shelter' },
-    'garbage-wastes': { x: 450, y: 585, code: 'SU_B02', kind: 'region' },
-    'shelter-garbage': { x: 245, y: 615, code: 'S04', kind: 'shelter' },
-    'outskirts-south': { x: 805, y: 575, code: 'SU_D01', kind: 'region' },
+    'garbage-wastes': { x: 435, y: 585, code: 'SU_B02', kind: 'region' },
+    'shelter-garbage': { x: 235, y: 615, code: 'S04', kind: 'shelter' },
+    'outskirts-south': { x: 765, y: 575, code: 'SU_D01', kind: 'region' },
   };
 
+  const SAFARI_MAP_NODES_SD: Record<string, { x: number; y: number; code: string; kind: 'region' | 'shelter' | 'den'; isHuge?: boolean }> = {
+    'gate-su-sd': { x: 74, y: 345, code: 'GATE', kind: 'region' },
+    'sd-entry': { x: 230, y: 345, code: 'SD_A01', kind: 'region' },
+    'sd-shelter-west': { x: 230, y: 170, code: 'SD-S01', kind: 'shelter' },
+    'sd-frost-basin': { x: 425, y: 205, code: 'SD_B01', kind: 'region' },
+    'sd-plains-west': { x: 435, y: 465, code: 'SD_H01', kind: 'region', isHuge: true },
+    'sd-den-1': { x: 435, y: 605, code: 'DEN1', kind: 'den' },
+    'sd-high-peaks': { x: 665, y: 215, code: 'SD_C01', kind: 'region', isHuge: true },
+    'sd-shelter-high': { x: 665, y: 62, code: 'SD-S02', kind: 'shelter' },
+    'sd-hills-center': { x: 690, y: 500, code: 'SD_D01', kind: 'region' },
+    'sd-east-overlook': { x: 930, y: 185, code: 'SD_E01', kind: 'region' },
+    'sd-great-glacier': { x: 920, y: 445, code: 'SD_H02', kind: 'region', isHuge: true },
+    'sd-den-2': { x: 920, y: 595, code: 'DEN2', kind: 'den' },
+    'sd-shelter-east': { x: 1088, y: 295, code: 'SD-S03', kind: 'shelter' },
+  };
+
+  const activeSafariMapNodes = activeRegion === 'SD' ? SAFARI_MAP_NODES_SD : SAFARI_MAP_NODES_SU;
+
   const safariMapEdges = React.useMemo(() => {
+    const nodeMap = activeRegion === 'SD' ? SAFARI_MAP_NODES_SD : SAFARI_MAP_NODES_SU;
     const seen = new Set<string>();
     const edges: Array<{ from: string; to: string; key: string }> = [];
     for (const loc of BUILTIN_LOCATIONS) {
-      if (!SAFARI_MAP_NODES[loc.id]) continue;
+      if (!nodeMap[loc.id]) continue;
       for (const p of loc.transitPipes) {
-        if (!p.targetLocationId || !SAFARI_MAP_NODES[p.targetLocationId]) continue;
+        if (!p.targetLocationId || !nodeMap[p.targetLocationId]) continue;
         const pair = [loc.id, p.targetLocationId].sort().join('__');
         if (seen.has(pair)) continue;
         seen.add(pair);
@@ -8127,7 +9314,7 @@ export default function OutskirtsLocation({
       }
     }
     return edges;
-  }, []);
+  }, [activeRegion]);
 
   return (
     <div 
@@ -8215,6 +9402,22 @@ export default function OutskirtsLocation({
               <Globe className="w-3 h-3 text-emerald-400" />
               <span className="font-bold">{connectedPeersCount + 1}/12</span>
               {networkPing > 0 && <span className="text-zinc-500 hidden sm:inline">({networkPing}ms)</span>}
+            </div>
+          )}
+
+          {/* Region Badge */}
+          {!isNewYearArena && !customLocation && (
+            <div
+              className={`px-2 py-1.5 rounded-lg border font-mono text-[10px] font-bold tracking-wider flex items-center gap-1 shadow-sm shrink-0 ${
+                activeRegion === 'SD'
+                  ? 'border-sky-500/50 bg-sky-950/75 text-sky-200'
+                  : 'border-amber-500/40 bg-amber-950/60 text-amber-200'
+              }`}
+              title={activeRegion === 'SD' ? t(lang, 'snowValleyRegionTitle') : t(lang, 'regionSuBadge')}
+            >
+              {activeRegion === 'SD' && <Snowflake className="w-3 h-3 text-sky-300 shrink-0" />}
+              <span className="hidden md:inline">{t(lang, activeRegion === 'SD' ? 'regionSdBadge' : 'regionSuBadge')}</span>
+              <span className="md:hidden">{activeRegion}</span>
             </div>
           )}
 
@@ -8341,7 +9544,7 @@ export default function OutskirtsLocation({
           {/* SAFARI MODE OBSERVER & POSSESSION HUD */}
           {safariMode && (
             <div className="absolute top-2.5 left-2.5 z-30 flex flex-wrap items-center gap-1.5 max-w-[calc(100%-6.5rem)] pointer-events-auto select-none">
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/80 backdrop-blur-md border border-emerald-500/45 shadow-lg font-mono text-[10px]">
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/90 border border-emerald-500/45 shadow-lg font-mono text-[10px]">
                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold tracking-wider">
                   <Eye className="w-3 h-3" />
                   {t(lang, 'safariBadge')}
@@ -8361,7 +9564,7 @@ export default function OutskirtsLocation({
                 </span>
               </div>
 
-              <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-black/80 backdrop-blur-md border border-zinc-700/80 shadow-lg font-mono text-[10px]">
+              <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-black/90 border border-zinc-700/80 shadow-lg font-mono text-[10px]">
                 <button
                   type="button"
                   onClick={() => safariCycleTargetRef.current?.(-1)}
@@ -8426,23 +9629,23 @@ export default function OutskirtsLocation({
                 <button
                   type="button"
                   onClick={() => setShowHudMiniMap(prev => !prev)}
-                  className={`px-2 py-1.5 rounded-lg border transition-all cursor-pointer backdrop-blur-sm active:scale-95 flex items-center gap-1 text-[10px] font-mono shadow-lg ${
+                  className={`px-2 py-1.5 rounded-lg border transition-all cursor-pointer active:scale-95 flex items-center gap-1 text-[10px] font-mono shadow-lg ${
                     showHudMiniMap
-                      ? 'bg-emerald-950/75 border-emerald-500/60 text-emerald-200'
-                      : 'bg-black/60 hover:bg-black/85 border-white/20 text-zinc-300'
+                      ? 'bg-emerald-950/90 border-emerald-500/60 text-emerald-200'
+                      : 'bg-black/80 hover:bg-black/95 border-white/20 text-zinc-300'
                   }`}
                   title={showHudMiniMap ? t(lang, 'hudMiniMapHide') : t(lang, 'hudMiniMapShow')}
                 >
                   <MapIcon className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline font-bold">
-                    {SAFARI_MAP_NODES[currentLocation.id]?.code || 'MAP'}
+                    {activeSafariMapNodes[currentLocation.id]?.code || 'MAP'}
                   </span>
                 </button>
               )}
 
               <button
                 onClick={toggleFullscreen}
-                className="px-2 py-1.5 rounded-lg bg-black/60 hover:bg-black/85 border border-white/20 text-white/90 hover:text-white transition-all cursor-pointer backdrop-blur-sm active:scale-95 flex items-center gap-1.5 text-[10px] font-mono shadow-lg"
+                className="px-2 py-1.5 rounded-lg bg-black/80 hover:bg-black/95 border border-white/20 text-white/90 hover:text-white transition-all cursor-pointer active:scale-95 flex items-center gap-1.5 text-[10px] font-mono shadow-lg"
                 title={isFullscreen ? t(lang, 'fullscreenExit') : t(lang, 'fullscreenEnter')}
               >
                 {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-amber-400" /> : <Maximize2 className="w-3.5 h-3.5 text-amber-400" />}
@@ -8455,11 +9658,11 @@ export default function OutskirtsLocation({
               const curLizards = curSnap?.lizards || [];
               const curSlugcats = curSnap?.slugcats || [];
               const curItems = curSnap?.items || [];
-              const roomCode = SAFARI_MAP_NODES[currentLocation.id]?.code || currentLocation.name.split(' (')[0];
+              const roomCode = activeSafariMapNodes[currentLocation.id]?.code || currentLocation.name.split(' (')[0];
               const liveLizCount = curLizards.filter(l => !l.dead).length;
               const liveSlugCount = curSlugcats.filter(s => !s.dead).length;
               return (
-                <div className="pointer-events-auto rounded-xl bg-black/80 backdrop-blur-md border border-emerald-500/50 shadow-2xl overflow-hidden transition-all w-[132px] sm:w-[176px]">
+                <div className="pointer-events-auto rounded-xl bg-black/90 border border-emerald-500/50 shadow-2xl overflow-hidden transition-all w-[132px] sm:w-[176px]">
                   <div className="px-2 py-0.5 bg-zinc-950/90 border-b border-zinc-800/80 flex items-center justify-between gap-1 font-mono text-[9px]">
                     <span className="font-bold truncate text-emerald-300">
                       {roomCode}
@@ -8514,8 +9717,29 @@ export default function OutskirtsLocation({
             })()}
           </div>
 
-          {/* BOTTOM-LEFT GAME SCREEN OVERLAY: DISTINCT KARMA GLYPH + 10 CLOCKWISE CYCLE DOTS */}
-          {!safariMode && (
+          {/* BOTTOM-LEFT GAME SCREEN OVERLAY: NEW YEAR ARENA SCOREBOARD OR KARMA + FOOD */}
+          {isNewYearArena && (
+          <div className="absolute bottom-3 left-3 sm:bottom-4 sm:left-4 z-30 flex items-center gap-3 pointer-events-none select-none font-mono filter drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
+            <div className="flex items-center gap-2 bg-slate-950/80 border border-sky-500/40 rounded-lg px-2.5 py-1.5 text-sky-100">
+              <Snowflake className="w-4 h-4 text-sky-300 shrink-0" />
+              <span className="text-sm font-black text-white leading-none">∞</span>
+              <span className="text-[10px] uppercase tracking-wider text-sky-300 font-bold">
+                {t(lang, 'infiniteCycleBadge')}
+              </span>
+            </div>
+            <div className="flex items-center gap-2.5 bg-slate-950/75 border border-slate-700/70 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-200">
+              <span className="font-bold text-emerald-300">
+                {t(lang, 'killsLabel')}: {newYearScore.kills}
+              </span>
+              <span className="text-slate-600">·</span>
+              <span className="font-bold text-rose-300">
+                {t(lang, 'deathsLabel')}: {newYearScore.falls}
+              </span>
+            </div>
+          </div>
+          )}
+
+          {!safariMode && !isNewYearArena && (
           <div className="absolute bottom-3 left-3 sm:bottom-4 sm:left-4 z-30 flex items-center gap-3.5 pointer-events-none select-none">
             <div
               className="relative w-12 h-12 sm:w-14 sm:h-14 flex items-center justify-center filter drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
@@ -8659,6 +9883,39 @@ export default function OutskirtsLocation({
                 })}
               </div>
             </div>
+
+            {/* Snow Valley Cold / Warmth Indicator */}
+            {activeRegion === 'SD' && (
+              <div
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-mono text-[11px] filter drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] ${
+                  playerWarmth <= 25
+                    ? 'border-cyan-400/80 bg-cyan-950/85 text-cyan-200 animate-pulse'
+                    : playerWarmth < 55
+                    ? 'border-sky-500/50 bg-slate-950/85 text-sky-200'
+                    : 'border-amber-500/45 bg-zinc-950/80 text-amber-200'
+                }`}
+                title={`${t(lang, 'warmthLabel')}: ${playerWarmth}%`}
+              >
+                {playerWarmth >= 55 ? (
+                  <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                ) : (
+                  <Snowflake className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                )}
+                <div className="w-12 sm:w-16 h-1.5 rounded-full bg-zinc-900 overflow-hidden border border-white/10">
+                  <div
+                    className={`h-full transition-all duration-200 ${
+                      playerWarmth <= 25
+                        ? 'bg-cyan-400'
+                        : playerWarmth < 55
+                        ? 'bg-sky-400'
+                        : 'bg-gradient-to-r from-orange-500 to-amber-300'
+                    }`}
+                    style={{ width: `${Math.max(0, Math.min(100, playerWarmth))}%` }}
+                  />
+                </div>
+                <span className="font-bold tabular-nums">{playerWarmth}%</span>
+              </div>
+            )}
           </div>
           )}
 
@@ -8773,15 +10030,33 @@ export default function OutskirtsLocation({
             )}
           </AnimatePresence>
 
+          {/* NEW YEAR ARENA RESPAWN COUNTDOWN */}
+          <AnimatePresence>
+            {isNewYearArena && playerRespawnLeft !== null && (
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.94 }}
+                transition={{ duration: 0.15 }}
+                className="absolute top-6 left-1/2 -translate-x-1/2 z-40 bg-slate-950/95 border border-sky-500/60 text-sky-100 px-5 py-2.5 rounded-xl shadow-2xl flex items-center gap-3 font-mono text-xs"
+              >
+                <Snowflake className="w-4 h-4 text-sky-300 animate-spin shrink-0" />
+                <span className="font-bold tracking-wider uppercase text-sky-200">
+                  {t(lang, 'respawningIn')} {playerRespawnLeft.toFixed(1)}s
+                </span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {/* DEAD STATE NOTIFICATION BAR - Minimalist bottom black strip */}
           <AnimatePresence>
-            {isDead && (
+            {isDead && !isNewYearArena && (
               <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 20 }}
                 transition={{ duration: 0.2 }}
-                className="absolute bottom-3 inset-x-3 sm:max-w-xl sm:mx-auto z-40 bg-black/95 border border-zinc-800 text-zinc-300 px-4 py-2.5 rounded-xl shadow-2xl flex items-center justify-between gap-3 font-mono text-xs backdrop-blur-md"
+                className="absolute bottom-3 inset-x-3 sm:max-w-xl sm:mx-auto z-40 bg-black/95 border border-zinc-800 text-zinc-300 px-4 py-2.5 rounded-xl shadow-2xl flex items-center justify-between gap-3 font-mono text-xs"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shrink-0" />
@@ -8797,12 +10072,12 @@ export default function OutskirtsLocation({
 
           {/* SPECTATOR MODE HUD - For sleeping/hibernated or fallen multiplayer observer */}
           <AnimatePresence>
-            {(isSpectating || (isDead && isMultiplayerActive)) && !cycleEndOverlay && (
+            {(isSpectating || (isDead && isMultiplayerActive && !isNewYearArena)) && !cycleEndOverlay && (
               <motion.div
                 initial={{ opacity: 0, y: -20 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -20 }}
-                className="absolute top-3 inset-x-3 sm:max-w-xl sm:mx-auto z-40 bg-black/95 border border-sky-800 text-zinc-200 px-4 py-2.5 rounded-2xl shadow-2xl flex items-center justify-between gap-3 font-mono text-xs backdrop-blur-md"
+                className="absolute top-3 inset-x-3 sm:max-w-xl sm:mx-auto z-40 bg-black/95 border border-sky-800 text-zinc-200 px-4 py-2.5 rounded-2xl shadow-2xl flex items-center justify-between gap-3 font-mono text-xs"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className={`w-2.5 h-2.5 rounded-full animate-ping shrink-0 ${isDead ? 'bg-red-400' : 'bg-sky-400'}`} />
@@ -8869,7 +10144,7 @@ export default function OutskirtsLocation({
             {/* LEFT COMPARTMENT: LARGE THUMB HORIZONTAL PAD */}
             <div 
               style={{ touchAction: 'none' }}
-              className="flex items-center gap-2 sm:gap-3 shrink-0 pointer-events-auto bg-black/55 backdrop-blur-md p-1.5 sm:p-2.5 rounded-2xl sm:rounded-3xl border border-zinc-700/75 shadow-2xl touch-none select-none"
+              className="flex items-center gap-2 sm:gap-3 shrink-0 pointer-events-auto bg-black/80 p-1.5 sm:p-2.5 rounded-2xl sm:rounded-3xl border border-zinc-700/80 shadow-2xl touch-none select-none"
             >
               {/* MOVE LEFT BUTTON */}
               <button
@@ -8884,7 +10159,7 @@ export default function OutskirtsLocation({
                 } rounded-2xl border-2 flex flex-col items-center justify-center text-white select-none shadow-xl cursor-pointer transition-all duration-75 touch-none ${
                   controls.left
                     ? 'bg-amber-500/45 border-amber-400 scale-95 shadow-[0_0_18px_rgba(245,158,11,0.55)]'
-                    : 'bg-zinc-950/85 hover:bg-zinc-900 border-zinc-600/90 hover:border-amber-500/80'
+                    : 'bg-zinc-950/90 hover:bg-zinc-900 border-zinc-600/90 hover:border-amber-500/80'
                 } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                 title="Рух вліво (A / ←)"
               >
@@ -8905,7 +10180,7 @@ export default function OutskirtsLocation({
                 } rounded-2xl border-2 flex flex-col items-center justify-center text-white select-none shadow-xl cursor-pointer transition-all duration-75 touch-none ${
                   controls.right
                     ? 'bg-amber-500/45 border-amber-400 scale-95 shadow-[0_0_18px_rgba(245,158,11,0.55)]'
-                    : 'bg-zinc-950/85 hover:bg-zinc-900 border-zinc-600/90 hover:border-amber-500/80'
+                    : 'bg-zinc-950/90 hover:bg-zinc-900 border-zinc-600/90 hover:border-amber-500/80'
                 } ${!safariMode && telemetry.state !== 'normal' ? 'opacity-40' : ''}`}
                 title="Рух вправо (D / →)"
               >
@@ -8921,7 +10196,7 @@ export default function OutskirtsLocation({
                 (safariMode && safariPossessing && safariSelected?.type === 'slugcat' && (safariTargetInfo?.heldItem === 'berry' || safariTargetInfo?.heldItem === 'batfly'))) && (
                 <div
                   style={{ touchAction: 'none' }}
-                  className="flex items-center justify-end gap-1.5 pointer-events-auto bg-black/65 backdrop-blur-md p-1.5 rounded-2xl border border-zinc-700/85 shadow-xl touch-none"
+                  className="flex items-center justify-end gap-1.5 pointer-events-auto bg-black/85 p-1.5 rounded-2xl border border-zinc-700/85 shadow-xl touch-none"
                 >
                   {((!safariMode && (heldItemType === 'berry' || heldItemType === 'batfly' || telemetry.heldItem === 'berry' || telemetry.heldItem === 'batfly')) ||
                     (safariMode && safariPossessing && safariSelected?.type === 'slugcat' && (safariTargetInfo?.heldItem === 'berry' || safariTargetInfo?.heldItem === 'batfly'))) && (
@@ -8971,7 +10246,7 @@ export default function OutskirtsLocation({
               {/* CORE 2-TIER ACTION CLUSTER */}
               <div 
                 style={{ touchAction: 'none' }}
-                className="flex flex-col items-end gap-2 pointer-events-auto bg-black/55 backdrop-blur-md p-1.5 sm:p-2.5 rounded-2xl sm:rounded-3xl border border-zinc-700/75 shadow-2xl touch-none select-none"
+                className="flex flex-col items-end gap-2 pointer-events-auto bg-black/80 p-1.5 sm:p-2.5 rounded-2xl sm:rounded-3xl border border-zinc-700/80 shadow-2xl touch-none select-none"
               >
                 {/* UPPER TIER: GRAB/BITE, THROW, CLIMB UP */}
                 <div className="flex items-center gap-1.5 sm:gap-2.5">
@@ -9411,7 +10686,7 @@ export default function OutskirtsLocation({
                       <h2 className={`text-xs sm:text-sm font-bold tracking-wider truncate ${
                         safariMode ? 'text-emerald-300' : 'text-amber-300'
                       }`}>
-                        {t(lang, 'safariWorldMapTitle')}
+                        {activeRegion === 'SD' ? t(lang, 'safariWorldMapTitleSd') : t(lang, 'safariWorldMapTitle')}
                       </h2>
                       <p className="text-[10px] text-zinc-400 font-sans truncate">
                         {safariMode ? t(lang, 'safariWorldMapDesc') : t(lang, 'worldMapNormalHint')}
@@ -9420,6 +10695,25 @@ export default function OutskirtsLocation({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {safariMode && !customLocation && (() => {
+                      const targetRegLocId = activeRegion === 'SD' ? 'outskirts-east-gate' : 'sd-entry';
+                      const targetRegLoc = getLocationById(targetRegLocId);
+                      if (!targetRegLoc) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => safariSwitchRegionRef.current?.(targetRegLoc)}
+                          className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-all flex items-center gap-1 ${
+                            activeRegion === 'SD'
+                              ? 'bg-amber-950/70 border-amber-500/60 text-amber-200 hover:bg-amber-900/80'
+                              : 'bg-sky-950/70 border-sky-500/60 text-sky-200 hover:bg-sky-900/80'
+                          }`}
+                        >
+                          {activeRegion === 'SU' && <Snowflake className="w-3 h-3" />}
+                          <span>{activeRegion === 'SD' ? `← ${t(lang, 'regionSuBadge')}` : `${t(lang, 'regionSdBadge')} →`}</span>
+                        </button>
+                      );
+                    })()}
                     <button
                       type="button"
                       onClick={() => setWorldMapTab('world')}
@@ -9474,8 +10768,8 @@ export default function OutskirtsLocation({
 
                           {/* Room pipe connections */}
                           {safariMapEdges.map((edge) => {
-                            const a = SAFARI_MAP_NODES[edge.from];
-                            const b = SAFARI_MAP_NODES[edge.to];
+                            const a = activeSafariMapNodes[edge.from];
+                            const b = activeSafariMapNodes[edge.to];
                             if (!a || !b) return null;
                             const touchesCurrent = edge.from === currentLocation.id || edge.to === currentLocation.id;
                             return (
@@ -9499,9 +10793,9 @@ export default function OutskirtsLocation({
                           })}
                         </svg>
 
-                        {/* Room Nodes Rendering Miniature Geometry & Live Entity Locations */}
+                        {/* Room Nodes Rendering Miniature Geometry & Live Entity Locations (Strictly Active Region) */}
                         {BUILTIN_LOCATIONS.map((loc) => {
-                          const pos = SAFARI_MAP_NODES[loc.id];
+                          const pos = activeSafariMapNodes[loc.id];
                           if (!pos) return null;
                           const isCurrent = loc.id === currentLocation.id;
                           const isInspected = loc.id === activeDetailLoc.id;

@@ -13,6 +13,36 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '2.0.0',
+    date: '2026-12-14',
+    title: {
+      uk: 'Реліз 2.0: Новорічне оновлення, Сніжна долина (SD), 60 FPS та оптимізація для телефонів',
+      en: 'Release 2.0: New Year Update, Snow Valley (SD), 60 FPS Lock & Mobile Optimization',
+    },
+    changes: {
+      uk: [
+        'Публічний реліз версії 2.0.0: усе зимово-новорічне оновлення, Сніжна долина, оновлений саундтрек та Новорічна арена тепер доступні всім гравцям без тестового префікса.',
+        'Обмеження частоти кадрів до стабільних 60 FPS у грі та головному меню: на екранах із 90/120/144/240 Гц гра більше не йде у прискореному режимі.',
+        'Боти в Новорічному режимі тепер кидають сніжки строго горизонтально (ліворуч або праворуч), так само як гравець, замість діагональних кидків під кутом.',
+        'Значна оптимізація продуктивності на телефонах і слабких пристроях: прибрано розмиття поверх канвасу, додано відсікання невидимої геометрії за межами камери, батчинг частинок снігу, усунуто зайві щокадрові оновлення HUD та автоматично налаштовано оптимальний масштаб рендеру на сенсорних екранах.',
+        'Зимове головне меню: замість дощу падає сніг, труба прикрашена святковим зимовим оточенням та гірляндою, а замість слимакокота на ній сидить інтерактивний сніговик із морквяним носом, шарфом і відром.',
+        'Повне оновлення саундтреку та аудіо-рушія: підключено нові композиції у категоріях меню, гри й бою з плавними кросфейдами та метаданими (HindSightOST та Karl_Casey на екрані завантаження), старі треки винесено у вкладку «Стара музика» в Налаштуваннях.',
+        'Додано Новорічний режим («Сраження з ботами» та «Мультиплеєр»): велика снігова арена з ялинкою, безкінечним циклом (∞), автореспавном і сніжками (0.5 урону та 3 с оглушення); бойова музика вмикається при будь-якому отриманні чи нанесенні урону.',
+        'Праворуч від SU_E01 додано Браму Карми V та регіон «Сніжна долина» (SD): 12 засніжених кімнат, незалежний цикл із безперервним снігом, хуртовина, механіка холоду/тепла з ліхтарями у стилі Rain World, вивантаження неактивного регіону та міграція мультиплеєрного сервера при переході.',
+      ],
+      en: [
+        'Public Version 2.0.0 Release: the New Year Update, Snow Valley (SD), refreshed soundtrack, and New Year Arena are now live for all players without the private test suffix.',
+        '60 FPS Frame Rate Cap across gameplay and main menu: prevents physics and animations from running in fast-forward on 90Hz/120Hz/144Hz/240Hz displays.',
+        'Arena bots now throw snowballs strictly horizontally (left or right) matching player throw physics instead of throwing at diagonal angles.',
+        'Major Mobile & Low-End Optimization: removed expensive compositor backdrop blurs over the live canvas, added camera frustum culling for large rooms, batched snowflake draw calls, eliminated redundant per-frame HUD re-renders, and tuned default touch-screen render scaling.',
+        'Winter Main Menu: replaced storm rain with falling snow, added festive garlands and frost to the pipe scene, and placed an interactive Snowman on the pipe.',
+        'Soundtrack & Music Engine upgrade: loaded the new menu, exploration, and combat soundtrack with crossfading & ID3 support (crediting HindSightOST & Karl_Casey on the loading screen), with a dedicated "Legacy OST" tab inside Settings.',
+        'Added New Year Mode ("Bot Battle" and "Multiplayer"): giant snowy arena with a holiday tree, infinite cycle (∞), infinite respawn, active FFA bot combat, snowballs (0.5 dmg / 3s stun), and immediate battle music on any damage taken or dealt.',
+        'Added a Karma V Region Gate east of SU_E01 into Snow Valley (SD): 12 snowy rooms, independent cycle with snowfall and blizzard overtime, shared warmth/cold mechanics with Rain World-style lanterns, strict region unloading, and multiplayer region server migration.',
+      ],
+    },
+  },
+  {
     version: '1.9.0',
     date: '2026-11-29',
     title: {

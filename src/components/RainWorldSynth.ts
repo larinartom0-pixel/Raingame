@@ -293,7 +293,7 @@ class RainWorldSynth {
     osc.stop(now + 0.16);
   }
 
-  public playHit(type: 'spear' | 'explosive_spear' | 'rock' | 'cherrybomb') {
+  public playHit(type: 'spear' | 'explosive_spear' | 'rock' | 'cherrybomb' | 'snowball') {
     if (!this.ctx || !this.masterGain || this.isMuted) return;
     const now = this.ctx.currentTime;
 
@@ -314,6 +314,31 @@ class RainWorldSynth {
       osc.stop(now + 0.3);
     } else if (type === 'cherrybomb') {
       this.playCherryPop();
+    } else if (type === 'snowball') {
+      // Crisp frosty crunch + soft muffled poof
+      const bufferSize = Math.floor(this.ctx.sampleRate * 0.14);
+      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.35));
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buffer;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1900, now);
+      filter.Q.setValueAtTime(0.9, now);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.24, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      noise.start(now);
+      noise.stop(now + 0.14);
     } else {
       // Blunt stone clack
       const osc = this.ctx.createOscillator();

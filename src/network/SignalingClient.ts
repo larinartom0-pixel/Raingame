@@ -1,5 +1,6 @@
 // Signaling Client for PythonAnywhere Flask WebRTC Relay
 import { RoomInfo } from './types';
+import type { RegionId } from '../types';
 import { APP_VERSION, extractRoomVersion, stripRoomVersionTag } from '../version';
 
 export interface SignalMessage {
@@ -71,11 +72,17 @@ export class SignalingClient {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const raw: RoomInfo[] = await res.json();
       const rooms = (Array.isArray(raw) ? raw : []).map((room) => {
-        const version = extractRoomVersion(room.name, room.version);
+        const rawName = room.name || 'Кімната Rain Game';
+        const isNewYearArena = Boolean(room.isNewYearArena) || /\[NY\]/i.test(rawName);
+        const region: RegionId = room.region === 'SD' || /\[SD\]/i.test(rawName) ? 'SD' : 'SU';
+        const version = extractRoomVersion(rawName, room.version);
+        const cleanName = stripRoomVersionTag(rawName).replace(/\s*\[(NY|SD)\]/gi, '').trim() || 'Кімната Rain Game';
         return {
           ...room,
-          name: stripRoomVersionTag(room.name || 'Кімната Rain Game'),
+          name: cleanName,
           version,
+          isNewYearArena,
+          region,
         };
       });
       return { ok: true, rooms };
@@ -99,14 +106,19 @@ export class SignalingClient {
     cycleDurationSeconds?: number;
     maxPlayers?: number;
     friendlyFire?: boolean;
+    isNewYearArena?: boolean;
+    region?: RegionId;
   }): Promise<{ success: boolean; room?: RoomInfo; error?: string }> {
     try {
       const roomVersion = params.version || APP_VERSION;
-      const cleanName = stripRoomVersionTag(params.name);
+      const region: RegionId = params.region === 'SD' ? 'SD' : 'SU';
+      const cleanName = stripRoomVersionTag(params.name).replace(/\s*\[(NY|SD)\]/gi, '').trim();
+      const nyTag = params.isNewYearArena ? ' [NY]' : '';
+      const regionTag = !params.isNewYearArena && region === 'SD' ? ' [SD]' : '';
       const wirePayload = {
         ...params,
         gameId: this.gameId,
-        name: `${cleanName} [v${roomVersion}]`,
+        name: `${cleanName}${nyTag}${regionTag} [v${roomVersion}]`,
         version: roomVersion,
       };
       const res = await fetch(this.withGameId('/api/rooms'), {
@@ -128,6 +140,8 @@ export class SignalingClient {
           ...data.room,
           name: cleanName,
           version: extractRoomVersion(data.room.name, data.room.version || roomVersion),
+          isNewYearArena: Boolean(params.isNewYearArena),
+          region,
         },
       };
     } catch (err: any) {

@@ -2,7 +2,7 @@
 // Uses graph navigation, pole climbing, weapon pickup/throwing, foraging, pipe travel & possession controls.
 import { findNextGraphWaypoint, doesSegmentCrossAnyWall, NavWaypoint } from '../world/navGraph';
 import { findNextRoomTowardShelter } from '../world/locations';
-import { SlugcatCharacterId, SLUGCAT_CHARACTERS, ItemType, roundToOneDecimal } from '../types';
+import { SlugcatCharacterId, SLUGCAT_CHARACTERS, ItemType, WeaponItemType, HeatSource, roundToOneDecimal } from '../types';
 import type { PinkLizard } from './PinkLizard';
 
 export interface AiSlugcatPipeTransit {
@@ -218,14 +218,16 @@ export class AiSlugcat {
     return true;
   }
 
-  public applyProjectileHit(weapon: 'spear' | 'explosive_spear' | 'rock' | 'cherrybomb', baseDmg?: number, baseStun?: number) {
+  public applyProjectileHit(weapon: WeaponItemType, baseDmg?: number, baseStun?: number) {
     if (this.state === 'dead') return;
     const cfg = SLUGCAT_CHARACTERS[this.characterId] || SLUGCAT_CHARACTERS.survivor;
     const isSpear = weapon === 'spear' || weapon === 'explosive_spear';
-    const rawDmg = baseDmg ?? (isSpear ? 1.0 : weapon === 'cherrybomb' ? 0.35 : 0.01);
-    const rawStun = baseStun ?? (isSpear ? 1.8 : weapon === 'cherrybomb' ? 3.0 : 1.2);
-    const dmg = Math.round(rawDmg * cfg.incomingDamageMult * 1000) / 1000;
-    const stun = roundToOneDecimal(rawStun * cfg.incomingStunMult);
+    const isSnowball = weapon === 'snowball';
+    const rawDmg = baseDmg ?? (isSpear ? 1.0 : isSnowball ? 0.5 : weapon === 'cherrybomb' ? 0.35 : 0.01);
+    const rawStun = baseStun ?? (isSpear ? 1.8 : (weapon === 'cherrybomb' || isSnowball) ? 3.0 : 1.2);
+    // Snowballs always inflict exact 0.5 dmg and 3.0s stun as specified
+    const dmg = isSnowball ? rawDmg : Math.round(rawDmg * cfg.incomingDamageMult * 1000) / 1000;
+    const stun = isSnowball ? roundToOneDecimal(rawStun) : roundToOneDecimal(rawStun * cfg.incomingStunMult);
 
     this.hp = Math.max(0, this.hp - dmg);
     this.isClimbing = false;
@@ -242,6 +244,9 @@ export class AiSlugcat {
       this.vy = -2.0;
     }
   }
+
+  public warmth: number = 100;
+  public coldImmune: boolean = false;
 
   public update(
     delta: number,
@@ -268,6 +273,25 @@ export class AiSlugcat {
       isLizardDenRoom?: boolean;
       cycleRemainingSeconds?: number;
       isRaining?: boolean;
+    },
+    arenaCombatContext?: {
+      allowArenaCombat: boolean;
+      opponents: Array<{
+        id: string;
+        x: number;
+        y: number;
+        vx?: number;
+        vy?: number;
+        state: string;
+        width?: number;
+        height?: number;
+      }>;
+    },
+    sdColdContext?: {
+      isSnowValley: boolean;
+      ambientChill: number;
+      isShelter: boolean;
+      heatSources: HeatSource[];
     }
   ) {
     this.isPossessed = !!possessedControls;
@@ -350,6 +374,33 @@ export class AiSlugcat {
       this.crouching = false;
     }
 
+    // Snow Valley (SD) Ambient Cold & Warmth Regulation (even inside shelters during late overtime)
+    if (this.state !== 'dead' && sdColdContext?.isSnowValley && !this.coldImmune) {
+      const myCx = this.x + this.width / 2;
+      const myCy = this.y + this.height / 2;
+      let heatGain = 0;
+      for (const hs of sdColdContext.heatSources) {
+        const radius = hs.radius ?? 155;
+        const dist = Math.hypot(myCx - hs.x, myCy - hs.y);
+        if (dist <= radius) {
+          const factor = 1 - (dist / radius) * 0.45;
+          heatGain = Math.max(heatGain, (hs.heatRate ?? 4.4) * factor);
+        }
+      }
+      const shelterChillMult = sdColdContext.isShelter ? 0.55 : 1.0;
+      const chill = sdColdContext.ambientChill * shelterChillMult;
+      this.warmth = Math.max(0, Math.min(100, this.warmth + (heatGain - chill) * delta));
+      if (this.warmth <= 0) {
+        this.hp = Math.max(0, this.hp - 0.16 * delta);
+        if (this.hp <= 0) {
+          this.state = 'dead';
+          this.stunTimer = 0;
+          this.isClimbing = false;
+          this.isEating = false;
+        }
+      }
+    }
+
     // Sleeping inside shelter
     if (this.state === 'sleeping') {
       this.isClimbing = false;
@@ -406,7 +457,7 @@ export class AiSlugcat {
       this.wantsShelterNow = false;
       this.shouldSleepNow = false;
 
-      const decision = this.computeAiInputs(delta, env, lizardsInRoom, itemsInRoom, cycleContext);
+      const decision = this.computeAiInputs(delta, env, lizardsInRoom, itemsInRoom, cycleContext, arenaCombatContext, sdColdContext);
       wantLeft = decision.left;
       wantRight = decision.right;
       wantUp = decision.up;
@@ -835,6 +886,25 @@ export class AiSlugcat {
       isLizardDenRoom?: boolean;
       cycleRemainingSeconds?: number;
       isRaining?: boolean;
+    },
+    arenaCombatContext?: {
+      allowArenaCombat: boolean;
+      opponents: Array<{
+        id: string;
+        x: number;
+        y: number;
+        vx?: number;
+        vy?: number;
+        state: string;
+        width?: number;
+        height?: number;
+      }>;
+    },
+    sdColdContext?: {
+      isSnowValley: boolean;
+      ambientChill: number;
+      isShelter: boolean;
+      heatSources: HeatSource[];
     }
   ) {
     const cx = this.x + this.width / 2;
@@ -856,12 +926,13 @@ export class AiSlugcat {
       }));
 
     const cfg = SLUGCAT_CHARACTERS[this.characterId] || SLUGCAT_CHARACTERS.survivor;
+    const isArenaCombat = !!arenaCombatContext?.allowArenaCombat;
     const requiredFood = cfg.requiredFood;
     const cycleLeft = cycleContext?.cycleRemainingSeconds ?? 999;
     const isRaining = !!cycleContext?.isRaining;
     const isFull = this.foodCount >= requiredFood;
-    const urgentShelter = isRaining || cycleLeft <= 50;
-    const wantsShelter = isFull || urgentShelter;
+    const urgentShelter = !isArenaCombat && (isRaining || cycleLeft <= 50);
+    const wantsShelter = !isArenaCombat && (isFull || urgentShelter);
     this.wantsShelterNow = wantsShelter;
 
     const livingLizards = lizardsInRoom
@@ -878,6 +949,7 @@ export class AiSlugcat {
       (this.heldItem.type === 'spear' ||
         this.heldItem.type === 'explosive_spear' ||
         this.heldItem.type === 'rock' ||
+        this.heldItem.type === 'snowball' ||
         this.heldItem.type === 'cherrybomb');
     const hasEdible =
       !!this.heldItem && (this.heldItem.type === 'berry' || this.heldItem.type === 'batfly');
@@ -898,6 +970,7 @@ export class AiSlugcat {
         it.type === 'spear' ||
         it.type === 'explosive_spear' ||
         it.type === 'rock' ||
+        it.type === 'snowball' ||
         it.type === 'cherrybomb'
       );
     };
@@ -1134,6 +1207,143 @@ export class AiSlugcat {
           }
         }
       }
+    } else if (isArenaCombat) {
+      // New Year Snowball Arena Free-for-All Combat AI (Player vs Bots & Bots vs Bots)
+      const livingOpponents = (arenaCombatContext?.opponents || [])
+        .filter(o => o.id !== this.id && o.state !== 'dead' && Number.isFinite(o.x) && Number.isFinite(o.y))
+        .map(o => {
+          const ow = Number.isFinite(o.width) ? (o.width as number) : 24;
+          const oh = Number.isFinite(o.height) ? (o.height as number) : 38;
+          const ox = o.x + ow / 2;
+          const oy = o.y + oh / 2;
+          return {
+            opp: o,
+            ox,
+            oy,
+            dist: Math.hypot(cx - ox, cy - oy),
+          };
+        })
+        .sort((a, b) => a.dist - b.dist);
+
+      const nearestOpp = livingOpponents[0];
+      const availableWeapons = itemsInRoom
+        .filter(it => !it.isAirborne && isWeaponGrabbable(it))
+        .map(it => ({ it, d: Math.hypot(cx - it.x, cy - it.y) }))
+        .sort((a, b) => a.d - b.d);
+
+      if (!hasWeapon) {
+        const nearestSnowball = availableWeapons[0];
+        if (nearestOpp && nearestOpp.dist < 105 && (!nearestSnowball || nearestSnowball.d > 110)) {
+          // Evade opponent while unarmed
+          const awayDir = cx < nearestOpp.ox ? -1 : 1;
+          const clearBehind = measureClearance(awayDir);
+          if (clearBehind >= 110) {
+            targetX = cx + awayDir * 240;
+            targetY = Math.max(120, cy - 40);
+          } else {
+            targetX = Math.max(90, Math.min(env.width - 90, nearestOpp.ox - awayDir * 240));
+            targetY = Math.max(120, cy - 120);
+            if (this.isGrounded && this.jumpCooldown <= 0) forceVaultJump = true;
+          }
+        } else if (nearestSnowball) {
+          this.patrolPipeId = null;
+          targetX = nearestSnowball.it.x;
+          targetY = nearestSnowball.it.y;
+          if (nearestSnowball.d < 48) grab = true;
+        } else {
+          // Roam arena platforms until snowballs respawn
+          this.patrolTimer -= delta;
+          if (this.patrolTimer <= 0 || Math.hypot(cx - this.patrolTargetX, cy - this.patrolTargetY) < 42) {
+            const plats = env.platforms.filter(p => p.type !== 'wall' && p.w >= 90 && p.y > 120);
+            if (plats.length > 0) {
+              const plat = plats[Math.floor(Math.random() * plats.length)];
+              this.patrolTargetX = plat.x + 30 + Math.random() * Math.max(10, plat.w - 60);
+              this.patrolTargetY = plat.y - 20;
+              this.patrolTimer = 3.2 + Math.random() * 2.5;
+            }
+          }
+          targetX = this.patrolTargetX;
+          targetY = this.patrolTargetY;
+        }
+      } else if (nearestOpp) {
+        const isSnowballHeld = this.heldItem?.type === 'snowball';
+        const hasClearShot = !doesSegmentCrossAnyWall(cx, cy, nearestOpp.ox, nearestOpp.oy, wallBlockers);
+        const yDiff = Math.abs(nearestOpp.oy - cy);
+
+        if (isSnowballHeld) {
+          // Bots throw snowballs purely left or right like the player — wait for horizontal alignment
+          if (
+            hasClearShot &&
+            yDiff < 34 &&
+            nearestOpp.dist < 460 &&
+            nearestOpp.dist > 24 &&
+            this.throwCooldown <= 0
+          ) {
+            this.facingRight = nearestOpp.ox >= cx;
+            this.pendingAimPos = null;
+            throwItem = true;
+          }
+        } else {
+          const leadFrames = Math.min(12, nearestOpp.dist / 16);
+          const aimX = nearestOpp.ox + (nearestOpp.opp.vx ?? 0) * leadFrames;
+          const aimY = nearestOpp.oy - 4;
+          if (
+            hasClearShot &&
+            yDiff < 175 &&
+            nearestOpp.dist < 460 &&
+            nearestOpp.dist > 24 &&
+            this.throwCooldown <= 0
+          ) {
+            this.facingRight = aimX >= cx;
+            this.pendingAimPos = { x: aimX, y: aimY };
+            throwItem = true;
+          }
+        }
+
+        if (nearestOpp.opp.state === 'stunned') {
+          // Close into clean finish-off distance (~110-180px)
+          const idealDir = cx < nearestOpp.ox ? -1 : 1;
+          targetX = Math.max(90, Math.min(env.width - 90, nearestOpp.ox + idealDir * 140));
+          targetY = nearestOpp.oy;
+        } else if (nearestOpp.dist < 105) {
+          const awayDir = cx < nearestOpp.ox ? -1 : 1;
+          const clearBehind = measureClearance(awayDir);
+          targetX = clearBehind >= 100 ? cx + awayDir * 170 : Math.max(90, Math.min(env.width - 90, nearestOpp.ox - awayDir * 180));
+          targetY = Math.max(120, cy - 30);
+        } else if (nearestOpp.dist > 280) {
+          // Approach directly to opponent's platform position so graph pathfinding finds a valid platform node
+          targetX = nearestOpp.ox;
+          targetY = nearestOpp.oy;
+        } else {
+          const approachDir = cx < nearestOpp.ox ? -1 : 1;
+          targetX = Math.max(90, Math.min(env.width - 90, nearestOpp.ox + approachDir * 185));
+          targetY = nearestOpp.oy;
+        }
+      } else {
+        // No living opponents right now — stay mobile on arena
+        this.patrolTimer -= delta;
+        if (this.patrolTimer <= 0 || Math.hypot(cx - this.patrolTargetX, cy - this.patrolTargetY) < 42) {
+          const plats = env.platforms.filter(p => p.type !== 'wall' && p.w >= 90 && p.y > 120);
+          if (plats.length > 0) {
+            const plat = plats[Math.floor(Math.random() * plats.length)];
+            this.patrolTargetX = plat.x + 30 + Math.random() * Math.max(10, plat.w - 60);
+            this.patrolTargetY = plat.y - 20;
+            this.patrolTimer = 3.5 + Math.random() * 2.5;
+          }
+        }
+        targetX = this.patrolTargetX;
+        targetY = this.patrolTargetY;
+      }
+    } else if (sdColdContext?.isSnowValley && !this.coldImmune && this.warmth < 44 && sdColdContext.heatSources.length > 0 && (!nearestLiz || nearestLiz.dist > 260)) {
+      // Cold in Snow Valley -> seek nearest Lantern heat source!
+      const nearestHeat = sdColdContext.heatSources
+        .map(hs => ({ hs, d: Math.hypot(cx - hs.x, cy - hs.y) }))
+        .sort((a, b) => a.d - b.d)[0];
+      if (nearestHeat) {
+        this.patrolPipeId = null;
+        targetX = nearestHeat.hs.x;
+        targetY = nearestHeat.hs.y + 12;
+      }
     } else if (wantsShelter) {
       // Priority 2 (when fed or cycle ending/raining): Return room-by-room to nearest Shelter!
       const shelterPipeInRoom = env.transitPipes.find(
@@ -1224,6 +1434,9 @@ export class AiSlugcat {
         targetY = this.patrolTargetY;
       }
     }
+
+    if (!Number.isFinite(targetX)) targetX = cx;
+    if (!Number.isFinite(targetY)) targetY = cy;
 
     // Resolve graph waypoint
     this.pathRecalcTimer -= delta;

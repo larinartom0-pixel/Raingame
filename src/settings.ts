@@ -144,11 +144,17 @@ function loadLanguageState(): { language: AppLanguage; hasChosenLanguage: boolea
 function loadInitialSettings(): GameSettings {
   const nickname = getPersistentNickname();
   const langState = loadLanguageState();
+  const isTouchPhone =
+    typeof window !== 'undefined' &&
+    (window.innerWidth <= 920 || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0 && window.innerWidth <= 1100));
+  const defaultGraphics: GraphicsSettings = isTouchPhone
+    ? { ...GRAPHICS_PRESETS.medium, scanlines: false, resolutionScale: 0.85 }
+    : { ...GRAPHICS_PRESETS.high };
   const fallback: GameSettings = {
     language: langState.language,
     hasChosenLanguage: langState.hasChosenLanguage,
     nickname,
-    graphics: { ...GRAPHICS_PRESETS.high },
+    graphics: defaultGraphics,
     audio: { musicVolume: 0.65, sfxVolume: 0.75 },
     keybinds: { ...DEFAULT_KEYBINDS },
   };

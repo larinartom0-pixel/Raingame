@@ -1,5 +1,5 @@
 // WebRTC Multiplayer Types and Protocols for Rain Game P2P
-import type { ItemType, SlugcatCharacterId, WeaponItemType } from '../types';
+import type { ItemType, RegionId, SlugcatCharacterId, WeaponItemType } from '../types';
 
 export interface RemotePlayer {
   id: string;
@@ -52,6 +52,8 @@ export interface RoomInfo {
   cycleRemainingSeconds: number;
   createdAt: number;
   friendlyFire: boolean;
+  isNewYearArena?: boolean;
+  region?: RegionId;
   meta?: Record<string, any>;
 }
 

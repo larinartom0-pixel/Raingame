@@ -7,7 +7,9 @@ import {
   Keyboard,
   Music,
   Play,
+  Pause,
   Square,
+  SkipForward,
   RotateCcw,
   Volume2,
   VolumeX,
@@ -17,6 +19,7 @@ import {
   Globe,
   RefreshCw,
   Disc3,
+  Archive,
 } from 'lucide-react';
 import {
   useGameSettings,
@@ -37,7 +40,15 @@ import { soundEngine } from './RainWorldSynth';
 import { webRTCManager } from '../network/WebRTCManager';
 import { KEYBIND_LABELS_I18N, t } from '../i18n';
 
-type SettingsTab = 'profile' | 'graphics' | 'controls' | 'music';
+type SettingsTab = 'profile' | 'graphics' | 'controls' | 'music' | 'legacy_music';
+
+function formatAudioSeconds(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const total = Math.floor(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -83,7 +94,7 @@ export default function SettingsModal({
   }, []);
 
   useEffect(() => {
-    if (!isOpen || activeTab !== 'music') return;
+    if (!isOpen || (activeTab !== 'music' && activeTab !== 'legacy_music')) return;
     let cancelled = false;
     setIsRefreshingTracks(true);
     musicManager.refreshCatalog().finally(() => {
@@ -137,10 +148,11 @@ export default function SettingsModal({
   if (!isOpen) return null;
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
-    { id: 'profile', label: t(lang, 'tabProfile'), icon: <User className="w-3.5 h-3.5" /> },
-    { id: 'graphics', label: t(lang, 'tabGraphics'), icon: <Monitor className="w-3.5 h-3.5" /> },
-    { id: 'controls', label: t(lang, 'tabControls'), icon: <Keyboard className="w-3.5 h-3.5" /> },
-    { id: 'music', label: t(lang, 'tabMusic'), icon: <Music className="w-3.5 h-3.5" /> },
+    { id: 'profile', label: t(lang, 'tabProfile'), icon: <User className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'graphics', label: t(lang, 'tabGraphics'), icon: <Monitor className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'controls', label: t(lang, 'tabControls'), icon: <Keyboard className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'music', label: t(lang, 'tabMusic'), icon: <Music className="w-3.5 h-3.5 shrink-0" /> },
+    { id: 'legacy_music', label: t(lang, 'tabLegacyMusic'), icon: <Archive className="w-3.5 h-3.5 shrink-0" /> },
   ];
 
   const categories: Array<{ id: 'menu' | 'game' | 'battle'; title: string; badgeClass: string }> = [
@@ -189,7 +201,7 @@ export default function SettingsModal({
           </div>
 
           {/* Tab Navigation */}
-          <div className="grid grid-cols-4 gap-1.5 px-4 py-2.5 bg-zinc-900/50 border-b border-zinc-800/80">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 px-4 py-2.5 bg-zinc-900/50 border-b border-zinc-800/80">
             {tabs.map((tab) => {
               const active = activeTab === tab.id;
               return (
@@ -200,9 +212,11 @@ export default function SettingsModal({
                     setListeningAction(null);
                     setActiveTab(tab.id);
                   }}
-                  className={`py-2 px-2 rounded-xl border font-mono text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  className={`py-2 px-2 rounded-xl border font-mono text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                     active
-                      ? 'bg-amber-950/60 border-amber-500/70 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.18)]'
+                      ? tab.id === 'legacy_music'
+                        ? 'bg-cyan-950/60 border-cyan-500/70 text-cyan-200 shadow-[0_0_12px_rgba(6,182,212,0.18)]'
+                        : 'bg-amber-950/60 border-amber-500/70 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.18)]'
                       : 'bg-zinc-950/70 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
                   }`}
                 >
@@ -458,7 +472,7 @@ export default function SettingsModal({
               </div>
             )}
 
-            {/* TAB 4: MUSIC TESTER & VOLUME */}
+            {/* TAB 4: NEW MUSIC & VOLUME */}
             {activeTab === 'music' && (
               <div className="space-y-4">
                 <div className="p-4 rounded-xl bg-zinc-900/50 border border-zinc-800 space-y-3">
@@ -469,7 +483,7 @@ export default function SettingsModal({
                     <button
                       type="button"
                       onClick={toggleSound}
-                      className={`px-3 py-1 rounded-lg border font-mono text-[10px] font-bold flex items-center gap-1.5 cursor-pointer ${
+                      className={`px-3 py-1 rounded-lg border font-mono text-[10px] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                         isSoundMuted
                           ? 'bg-red-950/60 border-red-600/70 text-red-300'
                           : 'bg-emerald-950/60 border-emerald-600/70 text-emerald-300'
@@ -483,7 +497,7 @@ export default function SettingsModal({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs font-mono">
                       <span className="text-zinc-300">{t(lang, 'musicVolume')}</span>
-                      <span className="text-amber-300 font-bold">
+                      <span className="text-amber-300 font-bold tabular-nums">
                         {Math.round(settings.audio.musicVolume * 100)}%
                       </span>
                     </div>
@@ -504,7 +518,7 @@ export default function SettingsModal({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs font-mono">
                       <span className="text-zinc-300">{t(lang, 'sfxVolume')}</span>
-                      <span className="text-cyan-300 font-bold">
+                      <span className="text-cyan-300 font-bold tabular-nums">
                         {Math.round(settings.audio.sfxVolume * 100)}%
                       </span>
                     </div>
@@ -522,6 +536,93 @@ export default function SettingsModal({
                     />
                   </div>
                 </div>
+
+                {/* Interactive Mini Player Bar */}
+                {musicState.currentTrackUrl && (
+                  <div className="p-3.5 rounded-xl bg-black/70 border border-amber-500/35 space-y-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Disc3
+                          className={`w-5 h-5 text-amber-400 shrink-0 ${
+                            musicState.isPlaying && !musicState.isPreviewPaused ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-mono uppercase tracking-widest text-amber-400/90">
+                            {t(lang, 'nowPlayingLabel')}
+                          </div>
+                          <div className="text-xs font-mono font-bold text-white truncate">
+                            {musicState.currentTrackTitle || '—'}
+                          </div>
+                          <div className="text-[10px] font-mono text-zinc-400 truncate">
+                            {musicState.currentTrackArtist || t(lang, 'unknownArtist')}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {musicState.isPreviewing ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => musicManager.togglePreviewPause()}
+                              className="px-2.5 py-1.5 rounded-lg border border-amber-500/60 bg-amber-950/60 hover:bg-amber-500 hover:text-black text-amber-200 font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                            >
+                              {musicState.isPreviewPaused ? (
+                                <>
+                                  <Play className="w-3 h-3 fill-current" />
+                                  <span>{t(lang, 'resumeBtn')}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Pause className="w-3 h-3 fill-current" />
+                                  <span>{t(lang, 'pauseBtn')}</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => musicManager.stopPreview(resumeMusicCategory)}
+                              className="px-2.5 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                            >
+                              <Square className="w-3 h-3 fill-current" />
+                              <span>{t(lang, 'stopTrack')}</span>
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => musicManager.skipToNextTrack()}
+                            className="px-2.5 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-amber-500 hover:text-black hover:border-amber-400 text-amber-200 font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+                          >
+                            <SkipForward className="w-3 h-3" />
+                            <span>{t(lang, 'skipTrackBtn')}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {musicState.isPreviewing && musicState.previewDurationSec > 0 && (
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <span className="text-[10px] font-mono text-zinc-400 tabular-nums w-9">
+                          {formatAudioSeconds(musicState.previewElapsedSec)}
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.max(1, Math.floor(musicState.previewDurationSec))}
+                          step={0.5}
+                          value={Math.min(musicState.previewDurationSec, musicState.previewElapsedSec)}
+                          onChange={(e) => musicManager.seekPreview(Number(e.target.value))}
+                          className="flex-1 accent-amber-400 cursor-pointer h-1.5"
+                        />
+                        <span className="text-[10px] font-mono text-zinc-400 tabular-nums w-9 text-right">
+                          {formatAudioSeconds(musicState.previewDurationSec)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="p-4 rounded-xl bg-zinc-900/50 border border-zinc-800 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -544,21 +645,11 @@ export default function SettingsModal({
                             setIsRefreshingTracks(false);
                           });
                         }}
-                        className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-200 font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-200 font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
                         <RefreshCw className={`w-3 h-3 ${isRefreshingTracks ? 'animate-spin' : ''}`} />
                         <span>{t(lang, 'refreshTracksBtn')}</span>
                       </button>
-                      {musicState.isPreviewing && (
-                        <button
-                          type="button"
-                          onClick={() => musicManager.stopPreview(resumeMusicCategory)}
-                          className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-200 font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer"
-                        >
-                          <Square className="w-3 h-3 fill-current" />
-                          <span>{t(lang, 'stopTest')}</span>
-                        </button>
-                      )}
                     </div>
                   </div>
 
@@ -571,7 +662,7 @@ export default function SettingsModal({
 
                   <div className="space-y-3">
                     {categories.map((cat) => {
-                      const tracks = catalogTracks.filter((tr) => tr.category === cat.id);
+                      const tracks = catalogTracks.filter((tr) => !tr.isLegacy && tr.category === cat.id);
                       return (
                         <div key={cat.id} className="space-y-1.5">
                           <div className={`inline-block px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${cat.badgeClass}`}>
@@ -604,7 +695,7 @@ export default function SettingsModal({
                                         />
                                       ) : (
                                         <div className="w-9 h-9 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500 shrink-0">
-                                          <Disc3 className={`w-4 h-4 ${isActivelyPlaying ? 'animate-spin text-amber-400' : ''}`} />
+                                          <Disc3 className={`w-4 h-4 ${isActivelyPlaying && !musicState.isPreviewPaused ? 'animate-spin text-amber-400' : ''}`} />
                                         </div>
                                       )}
                                       <div className="min-w-0 flex-1">
@@ -637,7 +728,7 @@ export default function SettingsModal({
                                           musicManager.playPreviewTrack(track.url);
                                         }
                                       }}
-                                      className={`px-3 py-1.5 rounded-lg border font-mono text-[10px] font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition-all ${
+                                      className={`px-3 py-1.5 rounded-lg border font-mono text-[10px] font-bold flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-all ${
                                         isCurrent && musicState.isPreviewing && isActivelyPlaying
                                           ? 'bg-red-950/70 border-red-500/70 text-red-200 hover:bg-red-900/70'
                                           : 'bg-zinc-900 border-zinc-700 text-amber-300 hover:bg-amber-500 hover:text-black hover:border-amber-400'
@@ -660,6 +751,172 @@ export default function SettingsModal({
                               })}
                             </div>
                           )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 5: LEGACY SOUNDTRACK LISTENING ARCHIVE */}
+            {activeTab === 'legacy_music' && (
+              <div className="space-y-4">
+                <div className="p-4 rounded-xl bg-zinc-900/50 border border-cyan-900/50 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-mono font-bold text-cyan-300 uppercase tracking-wider flex items-center gap-1.5">
+                        <Archive className="w-3.5 h-3.5" />
+                        <span>{t(lang, 'legacyMusicTitle')}</span>
+                      </h3>
+                      <p className="text-[10px] text-zinc-400 mt-0.5">
+                        {t(lang, 'legacyMusicDesc')}
+                      </p>
+                    </div>
+                    {musicState.isPreviewing && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => musicManager.togglePreviewPause()}
+                          className="px-2.5 py-1 rounded-lg bg-cyan-950/70 hover:bg-cyan-500 hover:text-black border border-cyan-500/60 text-cyan-200 font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          {musicState.isPreviewPaused ? (
+                            <>
+                              <Play className="w-3 h-3 fill-current" />
+                              <span>{t(lang, 'resumeBtn')}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Pause className="w-3 h-3 fill-current" />
+                              <span>{t(lang, 'pauseBtn')}</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => musicManager.stopPreview(resumeMusicCategory)}
+                          className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-200 font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          <Square className="w-3 h-3 fill-current" />
+                          <span>{t(lang, 'stopTest')}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {musicState.isPreviewing && musicState.isCurrentTrackLegacy && musicState.previewDurationSec > 0 && (
+                    <div className="px-3 py-2 rounded-xl bg-black/70 border border-cyan-500/40 space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px] font-mono">
+                        <span className="text-cyan-300 font-bold truncate">{musicState.currentTrackTitle}</span>
+                        <span className="text-zinc-400 tabular-nums shrink-0 ml-2">
+                          {formatAudioSeconds(musicState.previewElapsedSec)} / {formatAudioSeconds(musicState.previewDurationSec)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={Math.max(1, Math.floor(musicState.previewDurationSec))}
+                        step={0.5}
+                        value={Math.min(musicState.previewDurationSec, musicState.previewElapsedSec)}
+                        onChange={(e) => musicManager.seekPreview(Number(e.target.value))}
+                        className="w-full accent-cyan-400 cursor-pointer h-1.5"
+                      />
+                    </div>
+                  )}
+
+                  {musicState.lastError && (
+                    <div className="px-3 py-2 rounded-lg bg-red-950/60 border border-red-700/60 text-red-300 text-[11px] font-mono flex items-center gap-2">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t(lang, 'trackError')}</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-3">
+                    {categories.map((cat) => {
+                      const tracks = catalogTracks.filter((tr) => tr.isLegacy && tr.category === cat.id);
+                      if (tracks.length === 0) return null;
+                      return (
+                        <div key={cat.id} className="space-y-1.5">
+                          <div className={`inline-block px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${cat.badgeClass}`}>
+                            {cat.title} ({tracks.length})
+                          </div>
+                          <div className="space-y-1">
+                            {tracks.map((track) => {
+                              const isCurrent = musicState.currentTrackUrl === track.url;
+                              const isActivelyPlaying = isCurrent && (musicState.isPlaying || musicState.isLoading);
+                              return (
+                                <div
+                                  key={track.id}
+                                  className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border transition-all ${
+                                    isCurrent && musicState.isPreviewing
+                                      ? 'bg-cyan-950/40 border-cyan-500/70'
+                                      : 'bg-black/60 border-zinc-800/80'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                    {track.coverUrl ? (
+                                      <img
+                                        src={track.coverUrl}
+                                        alt={track.title}
+                                        className="w-9 h-9 rounded-lg object-cover border border-zinc-700/80 shrink-0"
+                                      />
+                                    ) : (
+                                      <div className="w-9 h-9 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500 shrink-0">
+                                        <Disc3 className={`w-4 h-4 ${isActivelyPlaying && !musicState.isPreviewPaused ? 'animate-spin text-cyan-400' : ''}`} />
+                                      </div>
+                                    )}
+                                    <div className="min-w-0 flex-1">
+                                      <div className="text-xs font-mono text-zinc-100 font-bold truncate">
+                                        {track.title}
+                                      </div>
+                                      <div className="text-[10px] font-mono text-zinc-400 truncate">
+                                        {track.artist || t(lang, 'unknownArtist')} • {track.filename}
+                                      </div>
+                                      {isCurrent && musicState.isPreviewing && (
+                                        <div className="text-[10px] font-mono text-cyan-300">
+                                          {musicState.isLoading
+                                            ? t(lang, 'trackLoading')
+                                            : musicState.isPreviewPaused
+                                            ? t(lang, 'pauseBtn')
+                                            : t(lang, 'trackPreviewing')}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (isSoundMuted) {
+                                        toggleSound();
+                                      }
+                                      if (isCurrent && musicState.isPreviewing && isActivelyPlaying) {
+                                        musicManager.stopPreview(resumeMusicCategory);
+                                      } else {
+                                        musicManager.playPreviewTrack(track.url);
+                                      }
+                                    }}
+                                    className={`px-3 py-1.5 rounded-lg border font-mono text-[10px] font-bold flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-all ${
+                                      isCurrent && musicState.isPreviewing && isActivelyPlaying
+                                        ? 'bg-red-950/70 border-red-500/70 text-red-200 hover:bg-red-900/70'
+                                        : 'bg-zinc-900 border-zinc-700 text-cyan-300 hover:bg-cyan-500 hover:text-black hover:border-cyan-400'
+                                    }`}
+                                  >
+                                    {isCurrent && musicState.isPreviewing && isActivelyPlaying ? (
+                                      <>
+                                        <Square className="w-3 h-3 fill-current" />
+                                        <span>{t(lang, 'stopTrack')}</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Play className="w-3 h-3 fill-current" />
+                                        <span>{t(lang, 'playTrack')}</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
                       );
                     })}

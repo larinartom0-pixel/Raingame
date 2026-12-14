@@ -262,6 +262,26 @@ export const RoomMiniMapSvg: React.FC<RoomMiniMapSvgProps> = ({
         );
       })}
 
+      {/* Heat Lanterns (Snow Valley / Gate) */}
+      {(location.heatSources || []).map((hs) => (
+        <g key={hs.id}>
+          <circle
+            cx={hs.x}
+            cy={hs.y}
+            r={(isDetailed ? 28 : 42) * scale}
+            fill="rgba(251, 146, 60, 0.14)"
+          />
+          <circle
+            cx={hs.x}
+            cy={hs.y}
+            r={(isDetailed ? 6 : 11) * scale}
+            fill="#fb923c"
+            stroke="#fef3c7"
+            strokeWidth={(isDetailed ? 1.5 : 2.5) * scale}
+          />
+        </g>
+      ))}
+
       {/* World Items (Food, Spears, Pearls) */}
       {items.map((item) => {
         const isBerry = item.type === 'berry';

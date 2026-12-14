@@ -8,14 +8,18 @@ const AUDIO_EXTENSIONS = new Set(['.mp3', '.ogg', '.wav', '.flac', '.m4a', '.aac
 const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
 
 const MUSIC_CATEGORY_FOLDERS = [
-  {folder: 'Main_menu', category: 'menu' as const},
-  {folder: 'In_game', category: 'game' as const},
-  {folder: 'In_battle', category: 'battle' as const},
+  {folder: 'new/in_menu', category: 'menu' as const, isLegacy: false},
+  {folder: 'new/in_game', category: 'game' as const, isLegacy: false},
+  {folder: 'new/in_battle', category: 'battle' as const, isLegacy: false},
+  {folder: 'Main_menu', category: 'menu' as const, isLegacy: true},
+  {folder: 'In_game', category: 'game' as const, isLegacy: true},
+  {folder: 'In_battle', category: 'battle' as const, isLegacy: true},
 ];
 
 interface DiscoveredTrackNode {
   id: string;
   category: 'menu' | 'game' | 'battle';
+  isLegacy: boolean;
   filename: string;
   relativeUrl: string;
   title: string;
@@ -29,15 +33,39 @@ interface DiscoveredTrackNode {
   sidecarInPublic?: boolean;
 }
 
+function normalizeKnownArtistNode(rawArtist: string): string {
+  const trimmed = rawArtist.trim();
+  if (!trimmed) return '';
+  if (/hindsight/i.test(trimmed)) return 'HindSightOST';
+  if (/karl[\s_]*casey/i.test(trimmed)) return 'Karl_Casey';
+  return trimmed;
+}
+
 function prettifyAudioNameNode(filename: string): {title: string; artist: string} {
-  const clean = filename
+  let clean = filename
     .replace(/\.[^/.]+$/, '')
+    .replace(/\(mp3\.pm\)/gi, '')
+    .replace(/_?KLICKAUD/gi, '')
+    .replace(/\bRoblox\b/gi, '')
     .replace(/_/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  if (/hindsight/i.test(clean)) {
+    const titleOnly = clean
+      .replace(/\bHindsight\b/gi, '')
+      .replace(/^[-–—\s]+|[-–—\s]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return {artist: 'HindSightOST', title: titleOnly || clean};
+  }
+
   const split = clean.split(/\s+[-–—]\s+/);
   if (split.length >= 2 && split[0].trim() && split.slice(1).join(' - ').trim()) {
-    return {artist: split[0].trim(), title: split.slice(1).join(' - ').trim()};
+    return {
+      artist: normalizeKnownArtistNode(split[0].trim()),
+      title: split.slice(1).join(' - ').trim(),
+    };
   }
   return {title: clean || filename, artist: ''};
 }
@@ -79,7 +107,7 @@ function decodeNodeTextFrame(frameData: Buffer): string {
   }
 }
 
-function readNodeTrackTags(absPath: string, filename: string): {title: string; artist: string} {
+function readNodeTrackTags(absPath: string, filename: string, isLegacy: boolean): {title: string; artist: string} {
   const fromName = prettifyAudioNameNode(filename);
   let title = '';
   let artist = '';
@@ -87,7 +115,12 @@ function readNodeTrackTags(absPath: string, filename: string): {title: string; a
   let fd: number | null = null;
   try {
     const stat = fs.statSync(absPath);
-    if (stat.size < 16) return fromName;
+    if (stat.size < 16) {
+      return {
+        title: fromName.title,
+        artist: fromName.artist || (isLegacy ? 'Rain Game Classic OST' : 'Rain Game OST'),
+      };
+    }
     fd = fs.openSync(absPath, 'r');
 
     const header = Buffer.alloc(10);
@@ -182,9 +215,10 @@ function readNodeTrackTags(absPath: string, filename: string): {title: string; a
     }
   }
 
+  const normalizedTagArtist = normalizeKnownArtistNode(artist);
   return {
-    title: title || fromName.title,
-    artist: artist || fromName.artist || 'Rain Game OST',
+    title: fromName.artist === 'HindSightOST' ? fromName.title : (title || fromName.title),
+    artist: normalizedTagArtist || fromName.artist || (isLegacy ? 'Rain Game Classic OST' : 'Rain Game OST'),
   };
 }
 
@@ -196,7 +230,7 @@ function discoverMusicTracks(): DiscoveredTrackNode[] {
 
   const discovered: DiscoveredTrackNode[] = [];
 
-  for (const {folder, category} of MUSIC_CATEGORY_FOLDERS) {
+  for (const {folder, category, isLegacy} of MUSIC_CATEGORY_FOLDERS) {
     const audioMap = new Map<string, {filename: string; absPath: string; inPublic: boolean}>();
     const imageMap = new Map<string, {filename: string; absPath: string; inPublic: boolean}>();
 
@@ -238,25 +272,29 @@ function discoverMusicTracks(): DiscoveredTrackNode[] {
           (img) => img.filename.replace(/\.[^/.]+$/, '').toLowerCase() === baseLower
         ) || genericCover;
 
-      const tags = readNodeTrackTags(audio.absPath, audio.filename);
+      const tags = readNodeTrackTags(audio.absPath, audio.filename, isLegacy);
       let sizeBytes = 0;
       try {
         sizeBytes = fs.statSync(audio.absPath).size;
       } catch {
         sizeBytes = 0;
       }
-      const id = `${category}_${idx + 1}_${audio.filename.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+      const prefix = isLegacy ? 'legacy' : 'new';
+      const id = `${prefix}_${category}_${idx + 1}_${audio.filename.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+      const encodedParts = folder.split('/').map((seg) => encodeURIComponent(seg));
+      const relUrlPrefix = `Music/${encodedParts.join('/')}`;
 
       discovered.push({
         id,
         category,
+        isLegacy,
         filename: audio.filename,
-        relativeUrl: `Music/${folder}/${encodeURIComponent(audio.filename)}`,
+        relativeUrl: `${relUrlPrefix}/${encodeURIComponent(audio.filename)}`,
         title: tags.title,
         artist: tags.artist,
         sizeBytes,
         sidecarCoverUrl: matchingCover
-          ? `Music/${folder}/${encodeURIComponent(matchingCover.filename)}`
+          ? `${relUrlPrefix}/${encodeURIComponent(matchingCover.filename)}`
           : undefined,
         absPath: audio.absPath,
         inPublic: audio.inPublic,
@@ -304,6 +342,7 @@ function toPublicManifest(tracks: DiscoveredTrackNode[]) {
   return tracks.map((t) => ({
     id: t.id,
     category: t.category,
+    isLegacy: t.isLegacy,
     filename: t.filename,
     relativeUrl: t.relativeUrl,
     title: t.title,
@@ -341,7 +380,7 @@ function musicFolderDiscoveryPlugin(): Plugin {
 
         const musicIdx = rawUrl.indexOf('/Music/');
         if (musicIdx >= 0) {
-          const subPath = decodeURIComponent(rawUrl.slice(musicIdx + 1)); // "Music/Main_menu/foo.mp3"
+          const subPath = decodeURIComponent(rawUrl.slice(musicIdx + 1)); // "Music/new/in_menu/foo.mp3"
           const publicPath = path.resolve(__dirname, 'public', subPath);
           const rootPath = path.resolve(__dirname, subPath);
           const rootDir = path.resolve(__dirname, 'Music');
@@ -372,14 +411,13 @@ function musicFolderDiscoveryPlugin(): Plugin {
 
       const emittedFiles = new Set<string>();
       for (const track of tracks) {
-        const folderObj = MUSIC_CATEGORY_FOLDERS.find((f) => f.category === track.category);
-        if (!track.inPublic && folderObj) {
-          const relFile = `Music/${folderObj.folder}/${track.filename}`;
-          if (!emittedFiles.has(relFile) && fs.existsSync(track.absPath)) {
-            emittedFiles.add(relFile);
+        const folderRel = decodeURIComponent(track.relativeUrl).replace(/^\/+/, '');
+        if (!track.inPublic && folderRel) {
+          if (!emittedFiles.has(folderRel) && fs.existsSync(track.absPath)) {
+            emittedFiles.add(folderRel);
             this.emitFile({
               type: 'asset',
-              fileName: relFile,
+              fileName: folderRel,
               source: fs.readFileSync(track.absPath),
             });
           }

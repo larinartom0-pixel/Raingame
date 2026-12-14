@@ -10,18 +10,41 @@ export interface ParsedAudioMetadata {
 
 const coverUrlCache = new Map<string, string>();
 
+export function normalizeKnownArtist(rawArtist: string): string {
+  const trimmed = rawArtist.trim();
+  if (!trimmed) return '';
+  if (/hindsight/i.test(trimmed)) return 'HindSightOST';
+  if (/karl[\s_]*casey/i.test(trimmed)) return 'Karl_Casey';
+  return trimmed;
+}
+
 export function prettifyAudioFilename(filename: string): { title: string; artist: string } {
   const cleanName = decodeURIComponent(filename)
     .replace(/\.[^/.]+$/, '')
+    .replace(/\(mp3\.pm\)/gi, '')
+    .replace(/_?KLICKAUD/gi, '')
+    .replace(/\bRoblox\b/gi, '')
     .replace(/_/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  if (/hindsight/i.test(cleanName)) {
+    const titleOnly = cleanName
+      .replace(/\bHindsight\b/gi, '')
+      .replace(/^[-–—\s]+|[-–—\s]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return {
+      artist: 'HindSightOST',
+      title: titleOnly || cleanName,
+    };
+  }
 
   // Support standard "Artist - Title" filename convention
   const dashSplit = cleanName.split(/\s+[-–—]\s+/);
   if (dashSplit.length >= 2 && dashSplit[0].trim() && dashSplit.slice(1).join(' - ').trim()) {
     return {
-      artist: dashSplit[0].trim(),
+      artist: normalizeKnownArtist(dashSplit[0].trim()),
       title: dashSplit.slice(1).join(' - ').trim(),
     };
   }
@@ -279,9 +302,10 @@ export function parseAudioMetadata(
     }
   }
 
+  const normalizedArtist = normalizeKnownArtist(artist);
   return {
-    title: title || fromName.title,
-    artist: artist || fromName.artist || 'Rain Game OST',
+    title: fromName.artist === 'HindSightOST' ? fromName.title : (title || fromName.title),
+    artist: normalizedArtist || fromName.artist || 'Rain Game OST',
     album: album || undefined,
     coverUrl,
   };

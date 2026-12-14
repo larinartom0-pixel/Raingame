@@ -42,12 +42,15 @@ export type ItemType =
   | 'spear'
   | 'explosive_spear'
   | 'rock'
+  | 'snowball'
   | 'berry'
   | 'cherrybomb'
   | 'pearl'
   | 'batfly';
 
-export type WeaponItemType = 'spear' | 'explosive_spear' | 'rock' | 'cherrybomb';
+export type WeaponItemType = 'spear' | 'explosive_spear' | 'rock' | 'snowball' | 'cherrybomb';
+
+export type NewYearModeType = 'none' | 'bots' | 'multiplayer';
 
 export interface EditorSpawnItem {
   id: string;
@@ -55,6 +58,34 @@ export interface EditorSpawnItem {
   x: number;
   y: number;
   pearlVariant?: number;
+}
+
+export type RegionId = 'SU' | 'SD';
+
+export interface HeatSource {
+  id: string;
+  x: number;
+  y: number;
+  radius?: number;
+  mount?: 'hanging' | 'post';
+  heatRate?: number;
+}
+
+export interface GateConfig {
+  gateX: number;
+  gateWidth?: number;
+  gateFloorY?: number;
+  gateCeilY?: number;
+  requiredKarmaEast: number;
+  requiredKarmaWest: number;
+  westRegion?: RegionId;
+  eastRegion?: RegionId;
+  westTargetId?: string;
+  westSpawnX?: number;
+  westSpawnY?: number;
+  eastTargetId?: string;
+  eastSpawnX?: number;
+  eastSpawnY?: number;
 }
 
 export interface CustomLocationData {
@@ -66,6 +97,10 @@ export interface CustomLocationData {
   height: number;
   isShelterRoom?: boolean; // Dedicated shelter hibernation bunker room
   isLizardDenRoom?: boolean; // Dedicated subterranean lizard lair chamber
+  isGateRoom?: boolean; // Karma gate transition chamber between regions
+  gateConfig?: GateConfig;
+  snowSurfaceStyle?: boolean; // Renders winter snowcaps, cool mist & continuous snow
+  heatSources?: HeatSource[];
   playerSpawn: { x: number; y: number };
   npcSpawn: { x: number; y: number };
   lizardDen?: { x: number; y: number; w: number; h: number; spawnX: number; spawnY: number };
@@ -191,6 +226,7 @@ export {
   OUTSKIRTS_SOUTH_LOCATION,
   OUTSKIRTS_BRIDGE_LOCATION,
   OUTSKIRTS_EAST_GATE_LOCATION,
+  NEW_YEAR_ARENA_LOCATION,
   SHELTER_OUTSKIRTS_LOCATION,
   SHELTER_DRAINAGE_LOCATION,
   SHELTER_INDUSTRIAL_LOCATION,
@@ -200,8 +236,24 @@ export {
   LIZARD_DEN_OUTSKIRTS_LOCATION,
   LIZARD_DEN_HALL_LOCATION,
   LIZARD_DEN_EAST_LOCATION,
+  GATE_SU_SD_LOCATION,
+  SD_ENTRY_LOCATION,
+  SD_PLAINS_WEST_LOCATION,
+  SD_FROST_BASIN_LOCATION,
+  SD_HIGH_PEAKS_LOCATION,
+  SD_HILLS_CENTER_LOCATION,
+  SD_GREAT_GLACIER_LOCATION,
+  SD_EAST_OVERLOOK_LOCATION,
+  SD_SHELTER_WEST_LOCATION,
+  SD_SHELTER_HIGH_LOCATION,
+  SD_SHELTER_EAST_LOCATION,
+  SD_DEN_1_LOCATION,
+  SD_DEN_2_LOCATION,
+  SD_LOCATIONS,
   BUILTIN_LOCATIONS,
   getLocationById,
+  getRegionByLocationId,
+  getLocationsForRegion,
   findNextRoomTowardDen,
   findNextRoomTowardShelter,
   getLocationFloorY,

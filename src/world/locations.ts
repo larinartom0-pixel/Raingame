@@ -1220,6 +1220,17 @@ export const OUTSKIRTS_EAST_GATE_LOCATION: CustomLocationData = {
       targetLocationId: 'outskirts-great-hall',
       targetSpawnX: 3080,
       targetSpawnY: 1220
+    },
+    {
+      id: 'eg-pipe-to-gate-sd',
+      startX: 1455,
+      startY: 676,
+      endX: 1488,
+      endY: 676,
+      label: '➔ БРАМА КАРМИ V (GATE)',
+      targetLocationId: 'gate-su-sd',
+      targetSpawnX: 95,
+      targetSpawnY: 430
     }
   ],
   items: [
@@ -1451,6 +1462,963 @@ export const LIZARD_DEN_EAST_LOCATION = makeLizardDenLocation({
   exitY: 215
 });
 
+export const NEW_YEAR_ARENA_LOCATION: CustomLocationData = {
+  id: 'newyear-arena',
+  name: 'Новорічна Арена (NY_ARENA)',
+  region: 'NEW_YEAR',
+  version: 1,
+  width: 2400,
+  height: 1020,
+  playerSpawn: { x: 1200, y: 860 },
+  npcSpawn: { x: 520, y: 860 },
+  platforms: [
+    // Snowy arena floor & perimeter walls
+    { id: 'ny-floor', x: 0, y: 930, w: 2400, h: 90, type: 'concrete', label: 'СНІГОВА ПЛОЩА' },
+    { id: 'ny-wall-l', x: 0, y: 0, w: 26, h: 1020, type: 'wall' },
+    { id: 'ny-wall-r', x: 2374, y: 0, w: 26, h: 1020, type: 'wall' },
+
+    // West Ice Bastion tiers
+    { id: 'ny-w-1', x: 110, y: 750, w: 340, h: 24, type: 'concrete' },
+    { id: 'ny-w-2', x: 75, y: 550, w: 290, h: 22, type: 'metal' },
+    { id: 'ny-w-3', x: 340, y: 355, w: 270, h: 22, type: 'concrete' },
+    { id: 'ny-w-cover', x: 250, y: 690, w: 26, h: 60, type: 'wall' },
+
+    // East Ice Bastion tiers
+    { id: 'ny-e-1', x: 1950, y: 750, w: 340, h: 24, type: 'concrete' },
+    { id: 'ny-e-2', x: 2035, y: 550, w: 290, h: 22, type: 'metal' },
+    { id: 'ny-e-3', x: 1790, y: 355, w: 270, h: 22, type: 'concrete' },
+    { id: 'ny-e-cover', x: 2124, y: 690, w: 26, h: 60, type: 'wall' },
+
+    // Central Holiday Plaza & Festive Spire
+    { id: 'ny-c-plaza', x: 840, y: 760, w: 720, h: 26, type: 'concrete', label: 'ЦЕНТРАЛЬНА ЯЛИНКА' },
+    { id: 'ny-c-mid', x: 960, y: 555, w: 480, h: 24, type: 'metal' },
+    { id: 'ny-c-top', x: 1055, y: 330, w: 290, h: 22, type: 'pipe' },
+    { id: 'ny-c-pillar-l', x: 920, y: 695, w: 26, h: 65, type: 'wall' },
+    { id: 'ny-c-pillar-r', x: 1454, y: 695, w: 26, h: 65, type: 'wall' },
+
+    // Connecting Sky Bridges
+    { id: 'ny-b-wl', x: 500, y: 650, w: 270, h: 20, type: 'pipe' },
+    { id: 'ny-b-el', x: 1630, y: 650, w: 270, h: 20, type: 'pipe' },
+    { id: 'ny-b-wu', x: 645, y: 430, w: 275, h: 20, type: 'metal' },
+    { id: 'ny-b-eu', x: 1480, y: 430, w: 275, h: 20, type: 'metal' },
+    { id: 'ny-b-high-w', x: 760, y: 215, w: 220, h: 18, type: 'pipe' },
+    { id: 'ny-b-high-e', x: 1420, y: 215, w: 220, h: 18, type: 'pipe' },
+  ],
+  poles: [
+    { id: 'ny-p-1', x: 205, yMin: 530, yMax: 930 },
+    { id: 'ny-p-2', x: 430, yMin: 340, yMax: 760 },
+    { id: 'ny-p-3', x: 655, yMin: 415, yMax: 930 },
+    { id: 'ny-p-4', x: 895, yMin: 200, yMax: 770 },
+    { id: 'ny-p-5', x: 1200, yMin: 315, yMax: 930 },
+    { id: 'ny-p-6', x: 1505, yMin: 200, yMax: 770 },
+    { id: 'ny-p-7', x: 1745, yMin: 415, yMax: 930 },
+    { id: 'ny-p-8', x: 1970, yMin: 340, yMax: 760 },
+    { id: 'ny-p-9', x: 2195, yMin: 530, yMax: 930 },
+  ],
+  transitPipes: [
+    { id: 'ny-pipe-flank', startX: 160, startY: 912, endX: 2240, endY: 912 },
+    { id: 'ny-pipe-west-sky', startX: 135, startY: 532, endX: 840, endY: 742 },
+    { id: 'ny-pipe-east-sky', startX: 2265, startY: 532, endX: 1560, endY: 742 },
+  ],
+  items: [
+    { id: 'ny-sb-1', type: 'snowball', x: 290, y: 918 },
+    { id: 'ny-sb-2', type: 'snowball', x: 620, y: 918 },
+    { id: 'ny-sb-3', type: 'snowball', x: 960, y: 918 },
+    { id: 'ny-sb-4', type: 'snowball', x: 1200, y: 918 },
+    { id: 'ny-sb-5', type: 'snowball', x: 1440, y: 918 },
+    { id: 'ny-sb-6', type: 'snowball', x: 1780, y: 918 },
+    { id: 'ny-sb-7', type: 'snowball', x: 2110, y: 918 },
+    { id: 'ny-sb-8', type: 'snowball', x: 310, y: 738 },
+    { id: 'ny-sb-9', type: 'snowball', x: 2090, y: 738 },
+    { id: 'ny-sb-10', type: 'snowball', x: 630, y: 638 },
+    { id: 'ny-sb-11', type: 'snowball', x: 1770, y: 638 },
+    { id: 'ny-sb-12', type: 'snowball', x: 1020, y: 748 },
+    { id: 'ny-sb-13', type: 'snowball', x: 1380, y: 748 },
+    { id: 'ny-sb-14', type: 'snowball', x: 185, y: 538 },
+    { id: 'ny-sb-15', type: 'snowball', x: 2215, y: 538 },
+    { id: 'ny-sb-16', type: 'snowball', x: 1120, y: 543 },
+    { id: 'ny-sb-17', type: 'snowball', x: 1280, y: 543 },
+    { id: 'ny-sb-18', type: 'snowball', x: 780, y: 418 },
+    { id: 'ny-sb-19', type: 'snowball', x: 1620, y: 418 },
+    { id: 'ny-sb-20', type: 'snowball', x: 475, y: 343 },
+    { id: 'ny-sb-21', type: 'snowball', x: 1925, y: 343 },
+    { id: 'ny-sb-22', type: 'snowball', x: 1200, y: 318 },
+  ],
+};
+
+// ============================================================================
+// KARMA-5 REGION GATE (СУ ➔ СНІЖНА ДОЛИНА SD)
+// ============================================================================
+
+export const GATE_SU_SD_LOCATION: CustomLocationData = {
+  id: 'gate-su-sd',
+  name: 'Брама Карми V (SU ⇄ SD)',
+  region: 'GATE',
+  version: 1,
+  width: 960,
+  height: 540,
+  isGateRoom: true,
+  snowSurfaceStyle: true,
+  gateConfig: {
+    gateX: 480,
+    gateWidth: 34,
+    requiredKarmaEast: 5,
+    requiredKarmaWest: 1,
+    westRegion: 'SU',
+    eastRegion: 'SD'
+  },
+  playerSpawn: { x: 110, y: 420 },
+  npcSpawn: { x: 800, y: 420 },
+  platforms: [
+    { id: 'gate-floor', x: 0, y: 480, w: 960, h: 60, type: 'metal', label: 'ШЛЮЗ БРАМИ' },
+    { id: 'gate-ceil', x: 0, y: 0, w: 960, h: 48, type: 'concrete' },
+    { id: 'gate-wall-l', x: 0, y: 48, w: 28, h: 432, type: 'wall' },
+    { id: 'gate-wall-r', x: 932, y: 48, w: 28, h: 432, type: 'wall' },
+    { id: 'gate-arch-w', x: 28, y: 48, w: 365, h: 150, type: 'concrete' },
+    { id: 'gate-arch-e', x: 567, y: 48, w: 365, h: 150, type: 'concrete' },
+    { id: 'gate-header', x: 416, y: 48, w: 128, h: 145, type: 'concrete', label: 'ШЛЮЗ КАРМА V' },
+    { id: 'gate-ledge-w', x: 120, y: 345, w: 190, h: 18, type: 'metal' },
+    { id: 'gate-ledge-e', x: 650, y: 345, w: 190, h: 18, type: 'metal' }
+  ],
+  poles: [
+    { id: 'gate-pole-w', x: 215, yMin: 198, yMax: 480 },
+    { id: 'gate-pole-e', x: 745, yMin: 198, yMax: 480 }
+  ],
+  transitPipes: [
+    {
+      id: 'gate-pipe-west-su',
+      startX: 60,
+      startY: 456,
+      endX: 28,
+      endY: 456,
+      label: '➔ ОКРАЇНИ (SU_E01)',
+      targetLocationId: 'outskirts-east-gate',
+      targetSpawnX: 1405,
+      targetSpawnY: 645
+    },
+    {
+      id: 'gate-pipe-east-sd',
+      startX: 900,
+      startY: 456,
+      endX: 932,
+      endY: 456,
+      label: '➔ СНІЖНА ДОЛИНА (SD_A01)',
+      targetLocationId: 'sd-entry',
+      targetSpawnX: 100,
+      targetSpawnY: 700
+    }
+  ],
+  heatSources: [
+    { id: 'gate-lantern-east', x: 745, y: 392, mount: 'hanging', radius: 165, heatRate: 4.4 }
+  ],
+  items: [
+    { id: 'gate-spear-w', type: 'spear', x: 200, y: 460 },
+    { id: 'gate-rock-e', type: 'rock', x: 760, y: 460 }
+  ]
+};
+
+// ============================================================================
+// REGION 2: SNOW VALLEY (SD — СНІЖНА ДОЛИНА)
+// Plains, rolling hills, high alpine climbs, 3 enormous rooms, lanterns,
+// 3 shelters & 2 lizard dens. Continuous snowfall + ambient cold mechanics.
+// ============================================================================
+
+export const SD_ENTRY_LOCATION: CustomLocationData = {
+  id: 'sd-entry',
+  name: 'Сніжна долина: Вхідна рівнина (SD_A01)',
+  region: 'SD',
+  version: 1,
+  width: 1950,
+  height: 840,
+  snowSurfaceStyle: true,
+  playerSpawn: { x: 115, y: 700 },
+  npcSpawn: { x: 1150, y: 690 },
+  platforms: [
+    { id: 'sd-e-floor', x: 0, y: 760, w: 1950, h: 80, type: 'concrete', label: 'ЗАСНІЖЕНА РІВНИНА' },
+    // Gentle rolling hills
+    { id: 'sd-e-hill1', x: 380, y: 710, w: 380, h: 50, type: 'concrete' },
+    { id: 'sd-e-hill2', x: 470, y: 665, w: 200, h: 45, type: 'concrete' },
+    { id: 'sd-e-hill3', x: 980, y: 705, w: 460, h: 55, type: 'concrete' },
+    { id: 'sd-e-hill4', x: 1090, y: 655, w: 240, h: 50, type: 'concrete' },
+    // Ruined stone arch & upper trail
+    { id: 'sd-e-arch-p', x: 790, y: 500, w: 54, h: 260, type: 'concrete' },
+    { id: 'sd-e-bridge', x: 640, y: 480, w: 360, h: 22, type: 'metal' },
+    { id: 'sd-e-east-ridge', x: 1550, y: 530, w: 400, h: 24, type: 'concrete' },
+    { id: 'sd-e-sh-shelf', x: 120, y: 470, w: 220, h: 20, type: 'metal', label: 'УКРИТТЯ SD-S01' }
+  ],
+  poles: [
+    { id: 'sd-e-pole-1', x: 260, yMin: 440, yMax: 760 },
+    { id: 'sd-e-pole-2', x: 690, yMin: 460, yMax: 760 },
+    { id: 'sd-e-pole-3', x: 1210, yMin: 390, yMax: 655 },
+    { id: 'sd-e-pole-4', x: 1620, yMin: 480, yMax: 760 }
+  ],
+  transitPipes: [
+    {
+      id: 'sd-e-to-gate',
+      startX: 52,
+      startY: 736,
+      endX: 16,
+      endY: 736,
+      label: '➔ БРАМА КАРМИ V (GATE)',
+      targetLocationId: 'gate-su-sd',
+      targetSpawnX: 860,
+      targetSpawnY: 430
+    },
+    {
+      id: 'sd-e-to-plains',
+      startX: 1905,
+      startY: 736,
+      endX: 1938,
+      endY: 736,
+      label: '➔ БЕЗКРАЇ РІВНИНИ (SD_H01)',
+      targetLocationId: 'sd-plains-west',
+      targetSpawnX: 95,
+      targetSpawnY: 775
+    },
+    {
+      id: 'sd-e-to-basin',
+      startX: 1905,
+      startY: 506,
+      endX: 1938,
+      endY: 506,
+      label: '➔ МОРОЗНА УЛОГОВИНА (SD_B01)',
+      targetLocationId: 'sd-frost-basin',
+      targetSpawnX: 95,
+      targetSpawnY: 710
+    },
+    {
+      id: 'sd-e-to-shelter',
+      startX: 175,
+      startY: 446,
+      endX: 175,
+      endY: 406,
+      label: '▼ УКРИТТЯ SD-S01',
+      isShelterPipe: true,
+      targetLocationId: 'sd-shelter-west',
+      targetSpawnX: 145,
+      targetSpawnY: 300
+    }
+  ],
+  heatSources: [
+    { id: 'sd-e-lan-1', x: 570, y: 615, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-e-lan-2', x: 1210, y: 605, mount: 'post', radius: 165, heatRate: 4.5 }
+  ],
+  items: [
+    { id: 'sd-e-spear-1', type: 'spear', x: 490, y: 645 },
+    { id: 'sd-e-rock-1', type: 'rock', x: 310, y: 740 },
+    { id: 'sd-e-snow-1', type: 'snowball', x: 750, y: 740 },
+    { id: 'sd-e-snow-2', type: 'snowball', x: 1480, y: 740 },
+    { id: 'sd-e-berry-1', type: 'berry', x: 820, y: 460 },
+    { id: 'sd-e-berry-2', type: 'berry', x: 1180, y: 635 },
+    { id: 'sd-e-batfly-1', type: 'batfly', x: 960, y: 420 }
+  ]
+};
+
+// ENORMOUS #1: 3300x920 Sweeping Snow Plains & Rolling Hills
+export const SD_PLAINS_WEST_LOCATION: CustomLocationData = {
+  id: 'sd-plains-west',
+  name: 'Сніжна долина: Безкраї рівнини (SD_H01)',
+  region: 'SD',
+  version: 1,
+  width: 3300,
+  height: 920,
+  snowSurfaceStyle: true,
+  playerSpawn: { x: 105, y: 775 },
+  npcSpawn: { x: 1650, y: 770 },
+  platforms: [
+    { id: 'sd-pw-floor', x: 0, y: 830, w: 3300, h: 90, type: 'concrete', label: 'ВЕЛИКА СНІГОВА ДОЛИНА' },
+    // Rolling snowy hills across the wide plain
+    { id: 'sd-pw-h1a', x: 350, y: 780, w: 460, h: 50, type: 'concrete' },
+    { id: 'sd-pw-h1b', x: 460, y: 730, w: 240, h: 50, type: 'concrete' },
+    { id: 'sd-pw-h2a', x: 1100, y: 775, w: 540, h: 55, type: 'concrete' },
+    { id: 'sd-pw-h2b', x: 1240, y: 720, w: 260, h: 55, type: 'concrete' },
+    { id: 'sd-pw-h3a', x: 1960, y: 780, w: 500, h: 50, type: 'concrete' },
+    { id: 'sd-pw-h3b', x: 2090, y: 725, w: 240, h: 55, type: 'concrete' },
+    { id: 'sd-pw-h4a', x: 2720, y: 770, w: 420, h: 60, type: 'concrete' },
+    // Elevated viaduct spans & lookout climb
+    { id: 'sd-pw-via1', x: 760, y: 510, w: 390, h: 22, type: 'metal' },
+    { id: 'sd-pw-via2', x: 1480, y: 465, w: 420, h: 24, type: 'concrete' },
+    { id: 'sd-pw-via3', x: 2280, y: 500, w: 380, h: 22, type: 'metal' },
+    { id: 'sd-pw-tower', x: 1620, y: 270, w: 260, h: 22, type: 'pipe', label: 'ПІДЙОМ ДО ВЕРШИН' },
+    { id: 'sd-pw-den-ledge', x: 2420, y: 315, w: 260, h: 20, type: 'concrete' }
+  ],
+  poles: [
+    { id: 'sd-pw-p1', x: 580, yMin: 490, yMax: 730 },
+    { id: 'sd-pw-p2', x: 960, yMin: 450, yMax: 830 },
+    { id: 'sd-pw-p3', x: 1680, yMin: 255, yMax: 720 },
+    { id: 'sd-pw-p4', x: 2150, yMin: 470, yMax: 725 },
+    { id: 'sd-pw-p5', x: 2540, yMin: 295, yMax: 830 },
+    { id: 'sd-pw-p6', x: 2920, yMin: 460, yMax: 770 }
+  ],
+  transitPipes: [
+    {
+      id: 'sd-pw-sc1',
+      startX: 310,
+      startY: 806,
+      endX: 2680,
+      endY: 806,
+      label: 'Підсніжний тунель'
+    },
+    {
+      id: 'sd-pw-to-entry',
+      startX: 52,
+      startY: 806,
+      endX: 16,
+      endY: 806,
+      label: '➔ ВХІДНА РІВНИНА (SD_A01)',
+      targetLocationId: 'sd-entry',
+      targetSpawnX: 1850,
+      targetSpawnY: 700
+    },
+    {
+      id: 'sd-pw-to-basin',
+      startX: 1660,
+      startY: 441,
+      endX: 1660,
+      endY: 405,
+      label: '➔ МОРОЗНА УЛОГОВИНА (SD_B01)',
+      targetLocationId: 'sd-frost-basin',
+      targetSpawnX: 950,
+      targetSpawnY: 710
+    },
+    {
+      id: 'sd-pw-to-peaks',
+      startX: 1750,
+      startY: 246,
+      endX: 1750,
+      endY: 208,
+      label: '➔ ВИСОКІ ВЕРШИНИ (SD_C01)',
+      targetLocationId: 'sd-high-peaks',
+      targetSpawnX: 115,
+      targetSpawnY: 1390
+    },
+    {
+      id: 'sd-pw-to-hills',
+      startX: 3248,
+      startY: 806,
+      endX: 3284,
+      endY: 806,
+      label: '➔ ЗАСНІЖЕНІ ПАГОРБИ (SD_D01)',
+      targetLocationId: 'sd-hills-center',
+      targetSpawnX: 105,
+      targetSpawnY: 800
+    },
+    {
+      id: 'sd-pw-to-den1',
+      startX: 2610,
+      startY: 291,
+      endX: 2650,
+      endY: 291,
+      label: '▼ ЛІГВО SD-DEN1',
+      isDenPipe: true,
+      targetLocationId: 'sd-den-1',
+      targetSpawnX: 120,
+      targetSpawnY: 315
+    }
+  ],
+  heatSources: [
+    { id: 'sd-pw-lan-1', x: 580, y: 680, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-pw-lan-2', x: 1370, y: 670, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-pw-lan-3', x: 1700, y: 415, mount: 'post', radius: 160, heatRate: 4.4 },
+    { id: 'sd-pw-lan-4', x: 2210, y: 675, mount: 'post', radius: 165, heatRate: 4.5 }
+  ],
+  items: [
+    { id: 'sd-pw-spear-1', type: 'spear', x: 540, y: 710 },
+    { id: 'sd-pw-spear-2', type: 'spear', x: 1720, y: 445 },
+    { id: 'sd-pw-espear-1', type: 'explosive_spear', x: 2340, y: 480 },
+    { id: 'sd-pw-rock-1', type: 'rock', x: 920, y: 810 },
+    { id: 'sd-pw-rock-2', type: 'rock', x: 2790, y: 750 },
+    { id: 'sd-pw-snow-1', type: 'snowball', x: 390, y: 810 },
+    { id: 'sd-pw-snow-2', type: 'snowball', x: 1510, y: 810 },
+    { id: 'sd-pw-snow-3', type: 'snowball', x: 2510, y: 810 },
+    { id: 'sd-pw-berry-1', type: 'berry', x: 860, y: 490 },
+    { id: 'sd-pw-berry-2', type: 'berry', x: 1340, y: 700 },
+    { id: 'sd-pw-berry-3', type: 'berry', x: 2180, y: 705 },
+    { id: 'sd-pw-batfly-1', type: 'batfly', x: 1120, y: 620 },
+    { id: 'sd-pw-batfly-2', type: 'batfly', x: 2680, y: 600 },
+    { id: 'sd-pw-pearl-1', type: 'pearl', x: 1670, y: 250, pearlVariant: 2 }
+  ]
+};
+
+export const SD_FROST_BASIN_LOCATION: CustomLocationData = {
+  id: 'sd-frost-basin',
+  name: 'Сніжна долина: Морозна улоговина (SD_B01)',
+  region: 'SD',
+  version: 1,
+  width: 1850,
+  height: 860,
+  snowSurfaceStyle: true,
+  playerSpawn: { x: 105, y: 710 },
+  npcSpawn: { x: 920, y: 710 },
+  platforms: [
+    { id: 'sd-fb-floor', x: 0, y: 770, w: 1850, h: 90, type: 'concrete', label: 'МОРОЗНА УЛОГОВИНА' },
+    { id: 'sd-fb-step-w', x: 0, y: 630, w: 280, h: 24, type: 'concrete' },
+    { id: 'sd-fb-hill-c', x: 640, y: 715, w: 540, h: 55, type: 'concrete' },
+    { id: 'sd-fb-hill-c2', x: 760, y: 660, w: 300, h: 55, type: 'concrete' },
+    { id: 'sd-fb-bridge-m', x: 380, y: 440, w: 460, h: 22, type: 'metal' },
+    { id: 'sd-fb-bridge-e', x: 1040, y: 410, w: 520, h: 22, type: 'metal' },
+    { id: 'sd-fb-high-n', x: 720, y: 230, w: 420, h: 20, type: 'pipe' }
+  ],
+  poles: [
+    { id: 'sd-fb-p1', x: 260, yMin: 420, yMax: 770 },
+    { id: 'sd-fb-p2', x: 910, yMin: 215, yMax: 660 },
+    { id: 'sd-fb-p3', x: 1460, yMin: 390, yMax: 770 }
+  ],
+  transitPipes: [
+    {
+      id: 'sd-fb-to-entry',
+      startX: 52,
+      startY: 746,
+      endX: 16,
+      endY: 746,
+      label: '➔ ВХІДНА РІВНИНА (SD_A01)',
+      targetLocationId: 'sd-entry',
+      targetSpawnX: 1840,
+      targetSpawnY: 480
+    },
+    {
+      id: 'sd-fb-to-plains',
+      startX: 950,
+      startY: 746,
+      endX: 950,
+      endY: 786,
+      label: '▼ БЕЗКРАЇ РІВНИНИ (SD_H01)',
+      targetLocationId: 'sd-plains-west',
+      targetSpawnX: 1660,
+      targetSpawnY: 410
+    },
+    {
+      id: 'sd-fb-to-peaks',
+      startX: 1802,
+      startY: 746,
+      endX: 1834,
+      endY: 746,
+      label: '➔ ВИСОКІ ВЕРШИНИ (SD_C01)',
+      targetLocationId: 'sd-high-peaks',
+      targetSpawnX: 115,
+      targetSpawnY: 850
+    }
+  ],
+  heatSources: [
+    { id: 'sd-fb-lan-1', x: 910, y: 610, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-fb-lan-2', x: 1300, y: 360, mount: 'post', radius: 155, heatRate: 4.4 }
+  ],
+  items: [
+    { id: 'sd-fb-spear-1', type: 'spear', x: 520, y: 420 },
+    { id: 'sd-fb-cherry-1', type: 'cherrybomb', x: 1200, y: 390 },
+    { id: 'sd-fb-snow-1', type: 'snowball', x: 420, y: 750 },
+    { id: 'sd-fb-snow-2', type: 'snowball', x: 1500, y: 750 },
+    { id: 'sd-fb-berry-1', type: 'berry', x: 840, y: 210 },
+    { id: 'sd-fb-berry-2', type: 'berry', x: 1000, y: 640 },
+    { id: 'sd-fb-batfly-1', type: 'batfly', x: 640, y: 540 }
+  ]
+};
+
+// ENORMOUS #2: 2150x1540 High Alpine Climb & Switchback Ridges
+export const SD_HIGH_PEAKS_LOCATION: CustomLocationData = {
+  id: 'sd-high-peaks',
+  name: 'Сніжна долина: Високі вершини (SD_C01)',
+  region: 'SD',
+  version: 1,
+  width: 2150,
+  height: 1540,
+  snowSurfaceStyle: true,
+  playerSpawn: { x: 120, y: 1390 },
+  npcSpawn: { x: 1240, y: 1380 },
+  platforms: [
+    { id: 'sd-hp-floor', x: 0, y: 1450, w: 2150, h: 90, type: 'concrete', label: 'ПІДНІЖЖЯ ВЕРШИН' },
+    // Lower hills & foothill shelf
+    { id: 'sd-hp-foot-hill', x: 620, y: 1395, w: 540, h: 55, type: 'concrete' },
+    { id: 'sd-hp-t1-w', x: 0, y: 1210, w: 580, h: 24, type: 'concrete' },
+    { id: 'sd-hp-t1-e', x: 1320, y: 1210, w: 830, h: 24, type: 'concrete' },
+    { id: 'sd-hp-t2-c', x: 460, y: 1010, w: 1120, h: 26, type: 'metal', label: 'КАРНИЗ ХРЕБТА' },
+    { id: 'sd-hp-t3-w', x: 0, y: 890, w: 460, h: 24, type: 'concrete' },
+    { id: 'sd-hp-t3-e', x: 1520, y: 810, w: 630, h: 24, type: 'concrete' },
+    { id: 'sd-hp-t4-c', x: 420, y: 620, w: 960, h: 24, type: 'concrete' },
+    { id: 'sd-hp-t5-e', x: 1260, y: 420, w: 890, h: 24, type: 'metal', label: 'ВЕРХНЯ КРОМКА' },
+    { id: 'sd-hp-summit', x: 420, y: 240, w: 820, h: 26, type: 'concrete', label: 'ГІРСЬКА ВЕРШИНА' },
+    // Structural pillars for mountain feel
+    { id: 'sd-hp-pil1', x: 960, y: 644, w: 64, h: 366, type: 'concrete' }
+  ],
+  poles: [
+    { id: 'sd-hp-p1', x: 380, yMin: 890, yMax: 1450 },
+    { id: 'sd-hp-p2', x: 740, yMin: 600, yMax: 1395 },
+    { id: 'sd-hp-p3', x: 1440, yMin: 400, yMax: 1210 },
+    { id: 'sd-hp-p4', x: 1850, yMin: 400, yMax: 1450 },
+    { id: 'sd-hp-p5', x: 640, yMin: 220, yMax: 620 },
+    { id: 'sd-hp-p6', x: 1140, yMin: 220, yMax: 620 }
+  ],
+  transitPipes: [
+    {
+      id: 'sd-hp-sc1',
+      startX: 1620,
+      startY: 1426,
+      endX: 1620,
+      endY: 786,
+      label: 'Скельний ліфт-тунель'
+    },
+    {
+      id: 'sd-hp-to-plains',
+      startX: 52,
+      startY: 1426,
+      endX: 16,
+      endY: 1426,
+      label: '➔ БЕЗКРАЇ РІВНИНИ (SD_H01)',
+      targetLocationId: 'sd-plains-west',
+      targetSpawnX: 1750,
+      targetSpawnY: 225
+    },
+    {
+      id: 'sd-hp-to-basin',
+      startX: 52,
+      startY: 866,
+      endX: 16,
+      endY: 866,
+      label: '➔ МОРОЗНА УЛОГОВИНА (SD_B01)',
+      targetLocationId: 'sd-frost-basin',
+      targetSpawnX: 1755,
+      targetSpawnY: 710
+    },
+    {
+      id: 'sd-hp-to-hills',
+      startX: 1080,
+      startY: 1426,
+      endX: 1080,
+      endY: 1466,
+      label: '▼ ЗАСНІЖЕНІ ПАГОРБИ (SD_D01)',
+      targetLocationId: 'sd-hills-center',
+      targetSpawnX: 1120,
+      targetSpawnY: 280
+    },
+    {
+      id: 'sd-hp-to-shelter',
+      startX: 830,
+      startY: 216,
+      endX: 830,
+      endY: 175,
+      label: '▼ ГІРСЬКЕ УКРИТТЯ SD-S02',
+      isShelterPipe: true,
+      targetLocationId: 'sd-shelter-high',
+      targetSpawnX: 145,
+      targetSpawnY: 300
+    },
+    {
+      id: 'sd-hp-to-overlook',
+      startX: 2102,
+      startY: 396,
+      endX: 2134,
+      endY: 396,
+      label: '➔ СХІДНИЙ ХРЕБЕТ (SD_E01)',
+      targetLocationId: 'sd-east-overlook',
+      targetSpawnX: 105,
+      targetSpawnY: 310
+    },
+    {
+      id: 'sd-hp-to-glacier',
+      startX: 2102,
+      startY: 1426,
+      endX: 2134,
+      endY: 1426,
+      label: '➔ ВЕЛИКИЙ ЛЬОДОВИК (SD_H02)',
+      targetLocationId: 'sd-great-glacier',
+      targetSpawnX: 110,
+      targetSpawnY: 500
+    }
+  ],
+  heatSources: [
+    { id: 'sd-hp-lan-1', x: 890, y: 1345, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-hp-lan-2', x: 1100, y: 960, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-hp-lan-3', x: 760, y: 570, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-hp-lan-4', x: 960, y: 190, mount: 'post', radius: 170, heatRate: 4.6 }
+  ],
+  items: [
+    { id: 'sd-hp-spear-1', type: 'spear', x: 480, y: 990 },
+    { id: 'sd-hp-spear-2', type: 'spear', x: 1580, y: 400 },
+    { id: 'sd-hp-espear-1', type: 'explosive_spear', x: 650, y: 220 },
+    { id: 'sd-hp-rock-1', type: 'rock', x: 700, y: 1375 },
+    { id: 'sd-hp-snow-1', type: 'snowball', x: 300, y: 1190 },
+    { id: 'sd-hp-snow-2', type: 'snowball', x: 1740, y: 790 },
+    { id: 'sd-hp-berry-1', type: 'berry', x: 520, y: 600 },
+    { id: 'sd-hp-berry-2', type: 'berry', x: 1420, y: 1190 },
+    { id: 'sd-hp-berry-3', type: 'berry', x: 1100, y: 220 },
+    { id: 'sd-hp-batfly-1', type: 'batfly', x: 1080, y: 780 },
+    { id: 'sd-hp-pearl-1', type: 'pearl', x: 470, y: 220, pearlVariant: 4 }
+  ]
+};
+
+export const SD_HILLS_CENTER_LOCATION: CustomLocationData = {
+  id: 'sd-hills-center',
+  name: 'Сніжна долина: Засніжені пагорби (SD_D01)',
+  region: 'SD',
+  version: 1,
+  width: 2300,
+  height: 960,
+  snowSurfaceStyle: true,
+  playerSpawn: { x: 110, y: 800 },
+  npcSpawn: { x: 1350, y: 780 },
+  platforms: [
+    { id: 'sd-hc-floor', x: 0, y: 860, w: 2300, h: 100, type: 'concrete', label: 'ЗАСНІЖЕНІ ПАГОРБИ' },
+    // Tall stepped rolling hills
+    { id: 'sd-hc-m1a', x: 260, y: 805, w: 560, h: 55, type: 'concrete' },
+    { id: 'sd-hc-m1b', x: 360, y: 750, w: 360, h: 55, type: 'concrete' },
+    { id: 'sd-hc-m1c', x: 450, y: 700, w: 180, h: 50, type: 'concrete' },
+    { id: 'sd-hc-m2a', x: 1080, y: 800, w: 660, h: 60, type: 'concrete' },
+    { id: 'sd-hc-m2b', x: 1200, y: 740, w: 420, h: 60, type: 'concrete' },
+    { id: 'sd-hc-m2c', x: 1300, y: 685, w: 220, h: 55, type: 'concrete' },
+    // Upper trail connecting climbs
+    { id: 'sd-hc-high1', x: 760, y: 480, w: 480, h: 22, type: 'metal' },
+    { id: 'sd-hc-high2', x: 1000, y: 310, w: 320, h: 22, type: 'pipe' },
+    { id: 'sd-hc-east-ledge', x: 1680, y: 510, w: 420, h: 22, type: 'metal' }
+  ],
+  poles: [
+    { id: 'sd-hc-p1', x: 540, yMin: 460, yMax: 700 },
+    { id: 'sd-hc-p2', x: 1120, yMin: 295, yMax: 800 },
+    { id: 'sd-hc-p3', x: 1790, yMin: 485, yMax: 860 }
+  ],
+  transitPipes: [
+    {
+      id: 'sd-hc-to-plains',
+      startX: 52,
+      startY: 836,
+      endX: 16,
+      endY: 836,
+      label: '➔ БЕЗКРАЇ РІВНИНИ (SD_H01)',
+      targetLocationId: 'sd-plains-west',
+      targetSpawnX: 3190,
+      targetSpawnY: 775
+    },
+    {
+      id: 'sd-hc-to-peaks',
+      startX: 1120,
+      startY: 286,
+      endX: 1120,
+      endY: 248,
+      label: '▲ ВИСОКІ ВЕРШИНИ (SD_C01)',
+      targetLocationId: 'sd-high-peaks',
+      targetSpawnX: 1080,
+      targetSpawnY: 1390
+    },
+    {
+      id: 'sd-hc-to-glacier',
+      startX: 2248,
+      startY: 836,
+      endX: 2284,
+      endY: 836,
+      label: '➔ ВЕЛИКИЙ ЛЬОДОВИК (SD_H02)',
+      targetLocationId: 'sd-great-glacier',
+      targetSpawnX: 110,
+      targetSpawnY: 1120
+    }
+  ],
+  heatSources: [
+    { id: 'sd-hc-lan-1', x: 540, y: 650, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-hc-lan-2', x: 1410, y: 635, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-hc-lan-3', x: 1890, y: 460, mount: 'post', radius: 160, heatRate: 4.4 }
+  ],
+  items: [
+    { id: 'sd-hc-spear-1', type: 'spear', x: 950, y: 460 },
+    { id: 'sd-hc-rock-1', type: 'rock', x: 640, y: 730 },
+    { id: 'sd-hc-cherry-1', type: 'cherrybomb', x: 1830, y: 490 },
+    { id: 'sd-hc-snow-1', type: 'snowball', x: 290, y: 840 },
+    { id: 'sd-hc-snow-2', type: 'snowball', x: 1960, y: 840 },
+    { id: 'sd-hc-berry-1', type: 'berry', x: 510, y: 680 },
+    { id: 'sd-hc-berry-2', type: 'berry', x: 1360, y: 665 },
+    { id: 'sd-hc-batfly-1', type: 'batfly', x: 1550, y: 620 }
+  ]
+};
+
+// ENORMOUS #3: 3600x1280 Great Glacier — vast plains, high glacial ridges, shelter & den
+export const SD_GREAT_GLACIER_LOCATION: CustomLocationData = {
+  id: 'sd-great-glacier',
+  name: 'Сніжна долина: Великий льодовик (SD_H02)',
+  region: 'SD',
+  version: 1,
+  width: 3600,
+  height: 1280,
+  snowSurfaceStyle: true,
+  playerSpawn: { x: 110, y: 1120 },
+  npcSpawn: { x: 2100, y: 1100 },
+  platforms: [
+    { id: 'sd-gg-floor', x: 0, y: 1180, w: 3600, h: 100, type: 'concrete', label: 'ВЕЛИКИЙ ЛЬОДОВИК' },
+    // Plains & glacial hills
+    { id: 'sd-gg-h1', x: 460, y: 1125, w: 580, h: 55, type: 'concrete' },
+    { id: 'sd-gg-h1b', x: 600, y: 1070, w: 300, h: 55, type: 'concrete' },
+    { id: 'sd-gg-h2', x: 1520, y: 1120, w: 680, h: 60, type: 'concrete' },
+    { id: 'sd-gg-h2b', x: 1680, y: 1060, w: 360, h: 60, type: 'concrete' },
+    { id: 'sd-gg-h3', x: 2660, y: 1125, w: 540, h: 55, type: 'concrete' },
+    // Upper frozen bridges & high climbs
+    { id: 'sd-gg-u-w', x: 0, y: 540, w: 520, h: 24, type: 'concrete' },
+    { id: 'sd-gg-u-c1', x: 680, y: 740, w: 560, h: 24, type: 'metal' },
+    { id: 'sd-gg-u-c2', x: 1420, y: 580, w: 680, h: 24, type: 'concrete' },
+    { id: 'sd-gg-u-peak', x: 1580, y: 310, w: 400, h: 22, type: 'pipe' },
+    { id: 'sd-gg-u-e1', x: 2360, y: 710, w: 520, h: 24, type: 'metal' },
+    { id: 'sd-gg-u-e2', x: 3040, y: 540, w: 560, h: 26, type: 'concrete', label: 'УКРИТТЯ SD-S03' },
+    { id: 'sd-gg-den-plat', x: 2560, y: 370, w: 280, h: 22, type: 'concrete' }
+  ],
+  poles: [
+    { id: 'sd-gg-p1', x: 360, yMin: 520, yMax: 1180 },
+    { id: 'sd-gg-p2', x: 760, yMin: 720, yMax: 1070 },
+    { id: 'sd-gg-p3', x: 1760, yMin: 290, yMax: 1060 },
+    { id: 'sd-gg-p4', x: 2620, yMin: 350, yMax: 1125 },
+    { id: 'sd-gg-p5', x: 3160, yMin: 520, yMax: 1180 }
+  ],
+  transitPipes: [
+    {
+      id: 'sd-gg-sc1',
+      startX: 1180,
+      startY: 1156,
+      endX: 2920,
+      endY: 1156,
+      label: 'Льодовий шлюз'
+    },
+    {
+      id: 'sd-gg-to-hills',
+      startX: 52,
+      startY: 1156,
+      endX: 16,
+      endY: 1156,
+      label: '➔ ЗАСНІЖЕНІ ПАГОРБИ (SD_D01)',
+      targetLocationId: 'sd-hills-center',
+      targetSpawnX: 2195,
+      targetSpawnY: 800
+    },
+    {
+      id: 'sd-gg-to-peaks',
+      startX: 52,
+      startY: 516,
+      endX: 16,
+      endY: 516,
+      label: '➔ ВИСОКІ ВЕРШИНИ (SD_C01)',
+      targetLocationId: 'sd-high-peaks',
+      targetSpawnX: 2040,
+      targetSpawnY: 1390
+    },
+    {
+      id: 'sd-gg-to-overlook',
+      startX: 3548,
+      startY: 516,
+      endX: 3584,
+      endY: 516,
+      label: '➔ СХІДНИЙ ХРЕБЕТ (SD_E01)',
+      targetLocationId: 'sd-east-overlook',
+      targetSpawnX: 1840,
+      targetSpawnY: 890
+    },
+    {
+      id: 'sd-gg-to-shelter',
+      startX: 3360,
+      startY: 516,
+      endX: 3360,
+      endY: 476,
+      label: '▼ УКРИТТЯ SD-S03',
+      isShelterPipe: true,
+      targetLocationId: 'sd-shelter-east',
+      targetSpawnX: 145,
+      targetSpawnY: 300
+    },
+    {
+      id: 'sd-gg-to-den2',
+      startX: 2770,
+      startY: 346,
+      endX: 2810,
+      endY: 346,
+      label: '▼ ЛІГВО SD-DEN2',
+      isDenPipe: true,
+      targetLocationId: 'sd-den-2',
+      targetSpawnX: 120,
+      targetSpawnY: 315
+    }
+  ],
+  heatSources: [
+    { id: 'sd-gg-lan-1', x: 750, y: 1020, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-gg-lan-2', x: 1860, y: 1010, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-gg-lan-3', x: 1760, y: 530, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-gg-lan-4', x: 2930, y: 1075, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-gg-lan-5', x: 3250, y: 490, mount: 'post', radius: 160, heatRate: 4.5 }
+  ],
+  items: [
+    { id: 'sd-gg-spear-1', type: 'spear', x: 840, y: 720 },
+    { id: 'sd-gg-spear-2', type: 'spear', x: 2520, y: 690 },
+    { id: 'sd-gg-espear-1', type: 'explosive_spear', x: 1740, y: 290 },
+    { id: 'sd-gg-rock-1', type: 'rock', x: 1260, y: 1160 },
+    { id: 'sd-gg-snow-1', type: 'snowball', x: 520, y: 1160 },
+    { id: 'sd-gg-snow-2', type: 'snowball', x: 2150, y: 1160 },
+    { id: 'sd-gg-berry-1', type: 'berry', x: 680, y: 1050 },
+    { id: 'sd-gg-berry-2', type: 'berry', x: 1840, y: 1040 },
+    { id: 'sd-gg-berry-3', type: 'berry', x: 1660, y: 560 },
+    { id: 'sd-gg-batfly-1', type: 'batfly', x: 1380, y: 840 },
+    { id: 'sd-gg-batfly-2', type: 'batfly', x: 2800, y: 840 },
+    { id: 'sd-gg-pearl-1', type: 'pearl', x: 1920, y: 290, pearlVariant: 5 }
+  ]
+};
+
+export const SD_EAST_OVERLOOK_LOCATION: CustomLocationData = {
+  id: 'sd-east-overlook',
+  name: 'Сніжна долина: Східний хребет (SD_E01)',
+  region: 'SD',
+  version: 1,
+  width: 1950,
+  height: 1040,
+  snowSurfaceStyle: true,
+  playerSpawn: { x: 120, y: 310 },
+  npcSpawn: { x: 1250, y: 890 },
+  platforms: [
+    { id: 'sd-eo-floor', x: 0, y: 950, w: 1950, h: 90, type: 'concrete', label: 'ПІДНІЖЖЯ ХРЕБТА' },
+    { id: 'sd-eo-high-w', x: 0, y: 370, w: 540, h: 24, type: 'metal' },
+    { id: 'sd-eo-mid-c', x: 640, y: 600, w: 620, h: 24, type: 'concrete' },
+    { id: 'sd-eo-hill-c', x: 760, y: 895, w: 460, h: 55, type: 'concrete' },
+    { id: 'sd-eo-ridge-e', x: 1420, y: 460, w: 410, h: 22, type: 'metal' }
+  ],
+  poles: [
+    { id: 'sd-eo-p1', x: 420, yMin: 350, yMax: 950 },
+    { id: 'sd-eo-p2', x: 960, yMin: 580, yMax: 895 },
+    { id: 'sd-eo-p3', x: 1560, yMin: 440, yMax: 950 }
+  ],
+  transitPipes: [
+    {
+      id: 'sd-eo-to-peaks',
+      startX: 52,
+      startY: 346,
+      endX: 16,
+      endY: 346,
+      label: '➔ ВИСОКІ ВЕРШИНИ (SD_C01)',
+      targetLocationId: 'sd-high-peaks',
+      targetSpawnX: 2040,
+      targetSpawnY: 360
+    },
+    {
+      id: 'sd-eo-to-glacier',
+      startX: 1902,
+      startY: 926,
+      endX: 1934,
+      endY: 926,
+      label: '➔ ВЕЛИКИЙ ЛЬОДОВИК (SD_H02)',
+      targetLocationId: 'sd-great-glacier',
+      targetSpawnX: 3480,
+      targetSpawnY: 480
+    }
+  ],
+  heatSources: [
+    { id: 'sd-eo-lan-1', x: 310, y: 320, mount: 'post', radius: 165, heatRate: 4.5 },
+    { id: 'sd-eo-lan-2', x: 990, y: 845, mount: 'post', radius: 165, heatRate: 4.5 }
+  ],
+  items: [
+    { id: 'sd-eo-spear-1', type: 'spear', x: 860, y: 580 },
+    { id: 'sd-eo-snow-1', type: 'snowball', x: 520, y: 930 },
+    { id: 'sd-eo-berry-1', type: 'berry', x: 1610, y: 440 },
+    { id: 'sd-eo-pearl-1', type: 'pearl', x: 1730, y: 440, pearlVariant: 1 }
+  ]
+};
+
+function makeSdShelterLocation(cfg: {
+  id: string;
+  name: string;
+  label: string;
+  exitLabel: string;
+  exitTargetId: string;
+  exitX: number;
+  exitY: number;
+  berryPositions: Array<{ id: string; x: number; y: number }>;
+}): CustomLocationData {
+  const base = makeShelterLocation(cfg);
+  return {
+    ...base,
+    region: 'SD',
+    snowSurfaceStyle: true,
+    heatSources: [
+      { id: `${cfg.id}-lantern`, x: 290, y: 215, mount: 'hanging', radius: 220, heatRate: 4.5 }
+    ]
+  };
+}
+
+export const SD_SHELTER_WEST_LOCATION = makeSdShelterLocation({
+  id: 'sd-shelter-west',
+  name: 'Укриття SD-S01 (Західний край)',
+  label: 'УКРИТТЯ SD-S01',
+  exitLabel: '➔ ВИХІД НА РІВНИНУ (SD_A01)',
+  exitTargetId: 'sd-entry',
+  exitX: 175,
+  exitY: 410,
+  berryPositions: [
+    { id: 'sd-sh1-f1', x: 330, y: 320 },
+    { id: 'sd-sh1-f2', x: 245, y: 320 }
+  ]
+});
+
+export const SD_SHELTER_HIGH_LOCATION = makeSdShelterLocation({
+  id: 'sd-shelter-high',
+  name: 'Укриття SD-S02 (Високі вершини)',
+  label: 'УКРИТТЯ SD-S02',
+  exitLabel: '➔ ВИХІД НА ВЕРШИНИ (SD_C01)',
+  exitTargetId: 'sd-high-peaks',
+  exitX: 830,
+  exitY: 185,
+  berryPositions: [{ id: 'sd-sh2-f1', x: 290, y: 320 }]
+});
+
+export const SD_SHELTER_EAST_LOCATION = makeSdShelterLocation({
+  id: 'sd-shelter-east',
+  name: 'Укриття SD-S03 (Великий льодовик)',
+  label: 'УКРИТТЯ SD-S03',
+  exitLabel: '➔ ВИХІД НА ЛЬОДОВИК (SD_H02)',
+  exitTargetId: 'sd-great-glacier',
+  exitX: 3360,
+  exitY: 485,
+  berryPositions: [{ id: 'sd-sh3-f1', x: 290, y: 320 }]
+});
+
+function makeSdLizardDenLocation(cfg: {
+  id: string;
+  name: string;
+  exitLabel: string;
+  exitTargetId: string;
+  exitX: number;
+  exitY: number;
+}): CustomLocationData {
+  const base = makeLizardDenLocation(cfg);
+  return {
+    ...base,
+    region: 'SD',
+    snowSurfaceStyle: true,
+    heatSources: [
+      { id: `${cfg.id}-lantern`, x: 430, y: 180, mount: 'hanging', radius: 190, heatRate: 4.4 }
+    ]
+  };
+}
+
+export const SD_DEN_1_LOCATION = makeSdLizardDenLocation({
+  id: 'sd-den-1',
+  name: 'Лігво SD-DEN1 (Крижана нора)',
+  exitLabel: '➔ ВИХІД НА РІВНИНИ (SD_H01)',
+  exitTargetId: 'sd-plains-west',
+  exitX: 2550,
+  exitY: 265
+});
+
+export const SD_DEN_2_LOCATION = makeSdLizardDenLocation({
+  id: 'sd-den-2',
+  name: 'Лігво SD-DEN2 (Льодова нора)',
+  exitLabel: '➔ ВИХІД НА ЛЬОДОВИК (SD_H02)',
+  exitTargetId: 'sd-great-glacier',
+  exitX: 2700,
+  exitY: 320
+});
+
+export const SD_LOCATIONS: CustomLocationData[] = [
+  SD_ENTRY_LOCATION,
+  SD_PLAINS_WEST_LOCATION,
+  SD_FROST_BASIN_LOCATION,
+  SD_HIGH_PEAKS_LOCATION,
+  SD_HILLS_CENTER_LOCATION,
+  SD_GREAT_GLACIER_LOCATION,
+  SD_EAST_OVERLOOK_LOCATION,
+  SD_SHELTER_WEST_LOCATION,
+  SD_SHELTER_HIGH_LOCATION,
+  SD_SHELTER_EAST_LOCATION,
+  SD_DEN_1_LOCATION,
+  SD_DEN_2_LOCATION
+];
+
 export const BUILTIN_LOCATIONS: CustomLocationData[] = [
   DEFAULT_OUTSKIRTS_LOCATION,
   DRAINAGE_SYSTEM_LOCATION,
@@ -1470,19 +2438,35 @@ export const BUILTIN_LOCATIONS: CustomLocationData[] = [
   SHELTER_SHADED_LOCATION,
   LIZARD_DEN_OUTSKIRTS_LOCATION,
   LIZARD_DEN_HALL_LOCATION,
-  LIZARD_DEN_EAST_LOCATION
+  LIZARD_DEN_EAST_LOCATION,
+  GATE_SU_SD_LOCATION,
+  ...SD_LOCATIONS
 ];
 
 export function getLocationById(id: string | undefined | null): CustomLocationData | undefined {
   if (!id) return undefined;
+  if (id === NEW_YEAR_ARENA_LOCATION.id) return NEW_YEAR_ARENA_LOCATION;
   return BUILTIN_LOCATIONS.find(l => l.id === id);
 }
 
-// Shortest-hop BFS across built-in rooms to find which transit pipe leads toward the nearest of the 3 Lizard Dens
+export function getRegionByLocationId(id: string | undefined | null): 'SU' | 'SD' | 'GATE' | 'NEW_YEAR' {
+  if (!id) return 'SU';
+  if (id === NEW_YEAR_ARENA_LOCATION.id) return 'NEW_YEAR';
+  const loc = getLocationById(id);
+  if (loc?.region === 'SD' || id.startsWith('sd-')) return 'SD';
+  if (loc?.region === 'GATE' || id.startsWith('gate-')) return 'GATE';
+  return 'SU';
+}
+
+export function getLocationsForRegion(region: 'SU' | 'SD'): CustomLocationData[] {
+  return BUILTIN_LOCATIONS.filter(l => l.region === region);
+}
+
+// Shortest-hop BFS across built-in rooms (scoped strictly to the active region) to find which transit pipe leads toward the nearest Lizard Den
 export function findNextRoomTowardDen(fromRoomId: string): string | null {
   if (!fromRoomId) return null;
   const startLoc = getLocationById(fromRoomId);
-  if (!startLoc || startLoc.isLizardDenRoom || startLoc.isShelterRoom) return null;
+  if (!startLoc || startLoc.isLizardDenRoom || startLoc.isShelterRoom || startLoc.isGateRoom) return null;
 
   const queue: Array<{ roomId: string; firstHop: string | null }> = [{ roomId: fromRoomId, firstHop: null }];
   const visited = new Set<string>([fromRoomId]);
@@ -1496,7 +2480,7 @@ export function findNextRoomTowardDen(fromRoomId: string): string | null {
       if (!pipe.targetLocationId || pipe.isShelterPipe) continue;
       const nextId = pipe.targetLocationId;
       const nextLoc = getLocationById(nextId);
-      if (!nextLoc || nextLoc.isShelterRoom) continue;
+      if (!nextLoc || nextLoc.isShelterRoom || nextLoc.isGateRoom || nextLoc.region !== startLoc.region) continue;
 
       const hop = cur.firstHop ?? nextId;
       if (nextLoc.isLizardDenRoom) {
@@ -1511,11 +2495,11 @@ export function findNextRoomTowardDen(fromRoomId: string): string | null {
   return null;
 }
 
-// Shortest-hop BFS across built-in rooms to find which transit pipe leads toward the nearest Shelter
+// Shortest-hop BFS across built-in rooms (scoped strictly to the active region) to find which transit pipe leads toward the nearest Shelter
 export function findNextRoomTowardShelter(fromRoomId: string): string | null {
   if (!fromRoomId) return null;
   const startLoc = getLocationById(fromRoomId);
-  if (!startLoc || startLoc.isShelterRoom) return null;
+  if (!startLoc || startLoc.isShelterRoom || startLoc.isGateRoom) return null;
 
   const queue: Array<{ roomId: string; firstHop: string | null }> = [{ roomId: fromRoomId, firstHop: null }];
   const visited = new Set<string>([fromRoomId]);
@@ -1529,7 +2513,7 @@ export function findNextRoomTowardShelter(fromRoomId: string): string | null {
       if (!pipe.targetLocationId || pipe.isDenPipe) continue;
       const nextId = pipe.targetLocationId;
       const nextLoc = getLocationById(nextId);
-      if (!nextLoc || nextLoc.isLizardDenRoom) continue;
+      if (!nextLoc || nextLoc.isLizardDenRoom || nextLoc.isGateRoom || nextLoc.region !== startLoc.region) continue;
 
       const hop = cur.firstHop ?? nextId;
       if (nextLoc.isShelterRoom) {

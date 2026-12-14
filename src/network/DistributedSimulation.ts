@@ -139,25 +139,28 @@ export class DistributedSimulationManager {
     outgoingDamageMult: number = 1.0,
     outgoingStunMult: number = 1.0
   ): boolean {
+    const isSnowball = itemType === 'snowball';
     const baseDamage =
       itemType === 'spear' || itemType === 'explosive_spear'
         ? 1.0
+        : isSnowball
+        ? 0.5
         : itemType === 'cherrybomb'
         ? 0.35
         : 0.01;
     const baseStun =
       itemType === 'explosive_spear'
         ? 2.2
-        : itemType === 'cherrybomb'
+        : itemType === 'cherrybomb' || isSnowball
         ? 3.0
         : itemType === 'spear'
         ? 1.8
         : 1.2;
-    const damage = Math.round(baseDamage * outgoingDamageMult * 1000) / 1000;
-    const stunDuration = roundToOneDecimal(baseStun * outgoingStunMult);
+    const damage = isSnowball ? 0.5 : Math.round(baseDamage * outgoingDamageMult * 1000) / 1000;
+    const stunDuration = isSnowball ? 3.0 : roundToOneDecimal(baseStun * outgoingStunMult);
 
     // 1. Play immediate local impact audio & visual feedback
-    soundEngine.playHit(itemType);
+    soundEngine.playHit(isSnowball ? 'rock' : itemType);
 
     // 2. Broadcast authoritative hit packet to target peer
     webRTCManager.broadcastPacket({

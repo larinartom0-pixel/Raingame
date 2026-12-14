@@ -2,6 +2,7 @@
 // Graph-based Platform/Pole/Pipe Pathfinding, Quadruped Anatomy, Bite & Drag Mechanics & Authoritative Sync
 import { findNextGraphWaypoint, doesSegmentCrossAnyWall, NavWaypoint } from '../world/navGraph';
 import { findNextRoomTowardDen } from '../world/locations';
+import type { HeatSource } from '../types';
 
 export interface LizardLimb {
   x: number;
@@ -59,6 +60,7 @@ export interface LizardNetworkSnapshot {
   grabbedPeerId: string | null;
   jawOpen: number;
   isClimbing: boolean;
+  warmth?: number;
   pipeTransit: {
     fromX: number;
     fromY: number;
@@ -167,6 +169,8 @@ export class PinkLizard {
   public isGrounded: boolean = false;
   public biteCooldown: number = 0;
   public lowHpStunCheckTimer: number = 0;
+  public warmth: number = 100;
+  public coldImmune: boolean = false;
   public isPossessed: boolean = false;
   private prevPossessedJump: boolean = false;
   private prevPossessedBite: boolean = false;
@@ -461,6 +465,7 @@ export class PinkLizard {
       grabbedPeerId: this.grabbedPeerId,
       jawOpen: Math.round(this.jawOpen * 100) / 100,
       isClimbing: this.isClimbing,
+      warmth: Math.round(this.warmth),
       pipeTransit: this.pipeTransit
         ? {
             fromX: this.pipeTransit.fromX,
@@ -484,6 +489,7 @@ export class PinkLizard {
     this.grabbedPeerId = snap.grabbedPeerId;
     this.jawOpen = snap.jawOpen;
     this.isClimbing = snap.isClimbing;
+    if (snap.warmth !== undefined) this.warmth = snap.warmth;
     this.vx = snap.vx;
     this.vy = snap.vy;
 
@@ -601,12 +607,44 @@ export class PinkLizard {
     onLizardChangedRoom?: (targetRoomId: string, spawnX?: number, spawnY?: number) => void,
     onPreyDepositedInDen?: () => void,
     worldBounds?: { width: number; height: number; roomId?: string },
-    possessedControls?: LizardPossessedControls | null
+    possessedControls?: LizardPossessedControls | null,
+    sdColdContext?: {
+      isSnowValley: boolean;
+      ambientChill: number;
+      isShelter: boolean;
+      heatSources: HeatSource[];
+    }
   ) {
     const worldW = worldBounds?.width ?? 1200;
     const worldH = worldBounds?.height ?? 640;
     const roomKey = worldBounds?.roomId ?? 'room-default';
     this.isPossessed = !!possessedControls;
+
+    // Snow Valley (SD) cold/warmth decay for non-immune lizards
+    if (this.state !== 'dead' && sdColdContext?.isSnowValley && !this.coldImmune) {
+      const lizCx = this.x + this.width / 2;
+      const lizCy = this.y + this.height / 2;
+      let heatGain = 0;
+      for (const hs of sdColdContext.heatSources) {
+        const radius = hs.radius ?? 155;
+        const dist = Math.hypot(lizCx - hs.x, lizCy - hs.y);
+        if (dist <= radius) {
+          const factor = 1 - (dist / radius) * 0.45;
+          heatGain = Math.max(heatGain, (hs.heatRate ?? 4.4) * factor);
+        }
+      }
+      const chill = sdColdContext.ambientChill * (sdColdContext.isShelter ? 0.55 : 1.0);
+      this.warmth = Math.max(0, Math.min(100, this.warmth + (heatGain - chill) * delta));
+      if (this.warmth <= 0) {
+        this.hp = Math.max(0, this.hp - 0.22 * delta);
+        if (this.hp <= 0) {
+          this.state = 'dead';
+          this.grabbedTarget = null;
+          this.grabbedPeerId = null;
+          this.stunTimer = 0;
+        }
+      }
+    }
 
     if (this.state === 'dead') {
       this.vy += 0.42;
@@ -883,7 +921,8 @@ export class PinkLizard {
       }
     }
 
-    const speedMult = this.getHealthSpeedMultiplier();
+    const coldSpeedMult = !this.coldImmune && this.warmth < 35 ? Math.max(0.62, 0.62 + (this.warmth / 35) * 0.38) : 1.0;
+    const speedMult = this.getHealthSpeedMultiplier() * coldSpeedMult;
 
     // ---------------- SAFARI POSSESSED DIRECT CONTROL ----------------
     if (possessedControls) {
@@ -1181,6 +1220,19 @@ export class PinkLizard {
             this.lastKnownPreyY = null;
             this.state = 'patrol';
           }
+        } else if (
+          sdColdContext?.isSnowValley &&
+          !this.coldImmune &&
+          this.warmth < 42 &&
+          sdColdContext.heatSources.length > 0
+        ) {
+          const nearestHeat = sdColdContext.heatSources
+            .map(hs => ({ hs, d: Math.hypot(lx - hs.x, ly - hs.y) }))
+            .sort((a, b) => a.d - b.d)[0];
+          this.state = 'patrol';
+          this.patrolTargetPipeId = null;
+          targetX = nearestHeat.hs.x;
+          targetY = nearestHeat.hs.y + 16;
         } else {
           if (this.lostPlayerTimer > 0) {
             this.lostPlayerTimer -= delta;

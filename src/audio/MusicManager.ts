@@ -1,7 +1,6 @@
-// Rain World Authentic Music Manager using Web Audio API
-// Auto-discovers audio files from Music/Main_menu, Music/In_game, Music/In_battle
-// 100% immune to OS Media Player Notification (MediaSession) in notification shade
-// Eliminates track overlapping via single authoritative source cross-fading
+// Rain World Authentic Music Engine v2 using Web Audio API
+// Supports New Active Soundtrack (Music/new/*) + Legacy OST Archive (Music/Main_menu, In_game, In_battle)
+// Shuffle-bag queuing, dual-gain smooth crossfades, preview seeking/pause, HP filter & OS MediaSession isolation
 
 import initialMusicManifest, { type DiscoveredTrackManifestItem } from 'virtual:music-manifest';
 import { getGameSettings } from '../settings';
@@ -14,6 +13,7 @@ export interface MusicTrackInfo {
   title: string;
   artist: string;
   category: 'menu' | 'game' | 'battle';
+  isLegacy: boolean;
   url: string;
   filename: string;
   sizeBytes?: number;
@@ -47,7 +47,11 @@ export interface MusicManagerState {
   currentTrackTitle: string;
   currentTrackArtist: string;
   currentTrackCoverUrl?: string;
+  isCurrentTrackLegacy: boolean;
   isPreviewing: boolean;
+  isPreviewPaused: boolean;
+  previewElapsedSec: number;
+  previewDurationSec: number;
   isLoading: boolean;
   isPlaying: boolean;
   isMuted: boolean;
@@ -65,6 +69,7 @@ class MusicManager {
   // Active audio nodes
   private currentSource: AudioBufferSourceNode | null = null;
   private currentGain: GainNode | null = null;
+  private currentBuffer: AudioBuffer | null = null;
   private activeNodes: Set<{ source: AudioBufferSourceNode; gain: GainNode; timerId: number | null }> = new Set();
 
   private currentCategory: MusicCategory = 'none';
@@ -72,10 +77,20 @@ class MusicManager {
   private currentTrackUrl: string = '';
   private currentTrackIndex: number = 0;
 
+  // Shuffle-bag per category ensures every new track plays fairly before repeating
+  private shuffleBags: Map<MusicCategory, string[]> = new Map();
+
+  // Preview playback tracking (elapsed / pause / seek)
+  private isPreviewing: boolean = false;
+  private isPreviewPaused: boolean = false;
+  private previewStartCtxTime: number = 0;
+  private previewOffsetSec: number = 0;
+  private previewDurationSec: number = 0;
+  private previewTickTimer: number | null = null;
+
   private isMuted: boolean = false;
   private volume: number = getGameSettings().audio.musicVolume;
   private isUnlocked: boolean = false;
-  private isPreviewing: boolean = false;
   private lastError: string | null = null;
   private currentHpRatio: number = 1.0;
 
@@ -87,7 +102,7 @@ class MusicManager {
   private playbackEventId: number = 0;
   private refreshPromise: Promise<MusicTrackInfo[]> | null = null;
 
-  // Loading & retry state so periodic callers never spam or abort in-flight downloads
+  // Loading & retry state
   private isLoading: boolean = false;
   private failedCooldowns: Map<string, number> = new Map();
 
@@ -124,7 +139,6 @@ class MusicManager {
       window.addEventListener('keydown', unlock, { once: true });
       window.addEventListener('touchstart', unlock, { once: true });
 
-      // Disable any browser OS media player session notifications
       this.clearMediaSession();
     }
   }
@@ -139,16 +153,18 @@ class MusicManager {
       const sidecarCoverUrl = item.sidecarCoverUrl ? resolveAssetUrl(item.sidecarCoverUrl) : undefined;
       const parsed = this.parsedMetaCache.get(url);
       const existing = this.trackByUrl.get(url);
+      const isLegacy = Boolean(item.isLegacy);
 
       const info: MusicTrackInfo = {
         id: item.id,
         category: item.category,
+        isLegacy,
         filename: item.filename,
         url,
         sizeBytes: typeof item.sizeBytes === 'number' && item.sizeBytes > 0 ? item.sizeBytes : existing?.sizeBytes,
         sidecarCoverUrl,
         title: parsed?.title || existing?.title || item.title || prettifyAudioFilename(item.filename).title,
-        artist: parsed?.artist || existing?.artist || item.artist || 'Rain Game OST',
+        artist: parsed?.artist || existing?.artist || item.artist || (isLegacy ? 'Rain Game Classic OST' : 'Rain Game OST'),
         coverUrl: parsed?.coverUrl || existing?.coverUrl || sidecarCoverUrl,
       };
 
@@ -158,6 +174,7 @@ class MusicManager {
 
     this.catalog = nextCatalog;
     this.trackByUrl = nextMap;
+    this.shuffleBags.clear();
     if (bumpVersion) {
       this.catalogVersion++;
       this.notifyListeners();
@@ -166,6 +183,14 @@ class MusicManager {
 
   public getCatalog(): MusicTrackInfo[] {
     return this.catalog;
+  }
+
+  public getNewCatalog(): MusicTrackInfo[] {
+    return this.catalog.filter((t) => !t.isLegacy);
+  }
+
+  public getLegacyCatalog(): MusicTrackInfo[] {
+    return this.catalog.filter((t) => t.isLegacy);
   }
 
   public getTrackByUrl(url: string): MusicTrackInfo | undefined {
@@ -199,28 +224,59 @@ class MusicManager {
     return this.refreshPromise;
   }
 
+  // Active gameplay & menu strictly play NEW soundtrack; legacy archive plays only on explicit user preview
   private getTracksForCategory(category: MusicCategory): MusicTrackInfo[] {
     if (category === 'none') return [];
+    const activeNew = this.catalog.filter((t) => t.category === category && !t.isLegacy);
+    if (activeNew.length > 0) return activeNew;
     return this.catalog.filter((t) => t.category === category);
+  }
+
+  private drawFromShuffleBag(category: MusicCategory, availableUrls: string[]): string {
+    if (availableUrls.length === 0) return '';
+    if (availableUrls.length === 1) return availableUrls[0];
+
+    let bag = (this.shuffleBags.get(category) || []).filter((u) => availableUrls.includes(u));
+    if (bag.length === 0) {
+      bag = [...availableUrls];
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [bag[i], bag[j]] = [bag[j], bag[i]];
+      }
+      // Prevent immediate back-to-back repeat across bag refill boundary
+      if (bag.length > 1 && bag[bag.length - 1] === this.currentTrackUrl) {
+        [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]];
+      }
+    }
+    const picked = bag.pop()!;
+    this.shuffleBags.set(category, bag);
+    return picked;
   }
 
   private resolveCurrentTrackMetadata(): {
     title: string;
     artist: string;
     coverUrl?: string;
+    isLegacy: boolean;
   } {
     if (!this.currentTrackUrl) {
-      return { title: '', artist: '', coverUrl: undefined };
+      return { title: '', artist: '', coverUrl: undefined, isLegacy: false };
     }
     const fromCatalog = this.trackByUrl.get(this.currentTrackUrl);
     const fromParsed = this.parsedMetaCache.get(this.currentTrackUrl);
     const fallbackFilename = this.currentTrackUrl.split('/').pop()?.split('?')[0] || '';
     const prettified = prettifyAudioFilename(fallbackFilename);
+    const isLegacy = Boolean(fromCatalog?.isLegacy);
 
     return {
       title: fromParsed?.title || fromCatalog?.title || prettified.title,
-      artist: fromParsed?.artist || fromCatalog?.artist || prettified.artist || 'Rain Game OST',
+      artist:
+        fromParsed?.artist ||
+        fromCatalog?.artist ||
+        prettified.artist ||
+        (isLegacy ? 'Rain Game Classic OST' : 'Rain Game OST'),
       coverUrl: fromParsed?.coverUrl || fromCatalog?.coverUrl || fromCatalog?.sidecarCoverUrl,
+      isLegacy,
     };
   }
 
@@ -259,19 +315,22 @@ class MusicManager {
 
   private getAudioContext(): AudioContext {
     if (!this.ctx) {
-      const AudioCtxClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtxClass =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtxClass();
 
-      // Dynamic low-pass filter for HP-based underwater / concussive muffled effect
       this.hpFilter = this.ctx.createBiquadFilter();
       this.hpFilter.type = 'lowpass';
-      this.hpFilter.frequency.setValueAtTime(this.computeFilterFreq(this.currentHpRatio), this.ctx.currentTime);
+      this.hpFilter.frequency.setValueAtTime(
+        this.computeFilterFreq(this.currentHpRatio),
+        this.ctx.currentTime
+      );
       this.hpFilter.Q.setValueAtTime(1.0, this.ctx.currentTime);
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : this.volume, this.ctx.currentTime);
 
-      // Audio route: currentSource -> currentGain -> masterGain -> hpFilter -> destination
       this.masterGain.connect(this.hpFilter);
       this.hpFilter.connect(this.ctx.destination);
     }
@@ -284,7 +343,12 @@ class MusicManager {
     if (ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
     }
-    if (this.currentCategory !== 'none' && !this.currentSource && !this.isLoading && this.activeNodes.size === 0) {
+    if (
+      this.currentCategory !== 'none' &&
+      !this.currentSource &&
+      !this.isLoading &&
+      this.activeNodes.size === 0
+    ) {
       this.playCategory(this.currentCategory, true);
     }
   }
@@ -297,6 +361,36 @@ class MusicManager {
     const now = this.ctx.currentTime;
     this.hpFilter.frequency.cancelScheduledValues(now);
     this.hpFilter.frequency.setTargetAtTime(targetFreq, now, 0.2);
+  }
+
+  private getLivePreviewElapsed(): number {
+    if (!this.isPreviewing || !this.previewDurationSec) return 0;
+    if (this.isPreviewPaused || !this.ctx || !this.currentSource) {
+      return Math.min(this.previewDurationSec, Math.max(0, this.previewOffsetSec));
+    }
+    const elapsed = this.previewOffsetSec + (this.ctx.currentTime - this.previewStartCtxTime);
+    return ((elapsed % this.previewDurationSec) + this.previewDurationSec) % this.previewDurationSec;
+  }
+
+  private startPreviewTicker() {
+    if (this.previewTickTimer !== null) return;
+    if (typeof window === 'undefined') return;
+    this.previewTickTimer = window.setInterval(() => {
+      if (!this.isPreviewing) {
+        this.stopPreviewTicker();
+        return;
+      }
+      if (!this.isPreviewPaused && this.currentSource) {
+        this.notifyListeners();
+      }
+    }, 250);
+  }
+
+  private stopPreviewTicker() {
+    if (this.previewTickTimer !== null) {
+      window.clearInterval(this.previewTickTimer);
+      this.previewTickTimer = null;
+    }
   }
 
   private notifyListeners() {
@@ -312,9 +406,13 @@ class MusicManager {
       currentTrackTitle: meta.title,
       currentTrackArtist: meta.artist,
       currentTrackCoverUrl: meta.coverUrl,
+      isCurrentTrackLegacy: meta.isLegacy,
       isPreviewing: this.isPreviewing,
+      isPreviewPaused: this.isPreviewPaused,
+      previewElapsedSec: this.getLivePreviewElapsed(),
+      previewDurationSec: this.previewDurationSec,
       isLoading: this.isLoading,
-      isPlaying: !!this.currentSource && !this.isLoading,
+      isPlaying: (!!this.currentSource && !this.isLoading) || (this.isPreviewing && this.isPreviewPaused),
       isMuted: this.isMuted,
       volume: this.volume,
       lastError: this.lastError,
@@ -336,7 +434,6 @@ class MusicManager {
       this.masterGain.gain.cancelScheduledValues(now);
       this.masterGain.gain.linearRampToValueAtTime(muted ? 0 : this.volume, now + 0.15);
     }
-    // Show Now Playing vinyl toast when unmuting while a track is already actively playing
     if (wasMuted && !muted && this.currentSource && !this.isLoading && this.currentTrackUrl) {
       this.playbackEventId++;
     }
@@ -348,7 +445,7 @@ class MusicManager {
     if (this.ctx && this.masterGain && !this.isMuted) {
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.linearRampToValueAtTime(this.volume, now + 0.15);
+      this.masterGain.gain.linearRampToValueAtTime(this.volume, now + 0.12);
     }
     this.notifyListeners();
   }
@@ -411,7 +508,8 @@ class MusicManager {
       if (preferOffline && !this.ctx && typeof window !== 'undefined') {
         const OfflineCtx =
           window.OfflineAudioContext ||
-          (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+          (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+            .webkitOfflineAudioContext;
         if (OfflineCtx) {
           const offlineCtx = new OfflineCtx(2, 44100, 44100);
           return await offlineCtx.decodeAudioData(arrayBuf.slice(0));
@@ -429,8 +527,14 @@ class MusicManager {
     const filename = trackEntry?.filename || url.split('/').pop()?.split('?')[0] || 'track.mp3';
     const parsed = parseAudioMetadata(arrayBuf, url, filename);
     const mergedCover = parsed.coverUrl || trackEntry?.sidecarCoverUrl;
+    const fallbackArtist = trackEntry?.isLegacy ? 'Rain Game Classic OST' : 'Rain Game OST';
+    const resolvedArtist =
+      parsed.artist && parsed.artist !== 'Rain Game OST'
+        ? parsed.artist
+        : trackEntry?.artist || fallbackArtist;
     const enrichedMeta: ParsedAudioMetadata = {
       ...parsed,
+      artist: resolvedArtist,
       coverUrl: mergedCover,
     };
     this.parsedMetaCache.set(url, enrichedMeta);
@@ -502,13 +606,15 @@ class MusicManager {
     this.preloadAllPromise = (async () => {
       await this.refreshCatalog();
 
-      // Prioritize menu tracks first so the main menu soundtrack is guaranteed ready earliest
       const priorityRank: Record<'menu' | 'game' | 'battle', number> = {
         menu: 0,
         game: 1,
         battle: 2,
       };
-      const tracks = [...this.catalog].sort(
+      // Preload active NEW tracks during startup; legacy archive loads on demand
+      const newTracks = this.catalog.filter((t) => !t.isLegacy);
+      const sourcePool = newTracks.length > 0 ? newTracks : this.catalog;
+      const tracks = [...sourcePool].sort(
         (a, b) => priorityRank[a.category] - priorityRank[b.category]
       );
 
@@ -526,7 +632,7 @@ class MusicManager {
         return;
       }
 
-      const FALLBACK_TRACK_BYTES = 4_200_000;
+      const FALLBACK_TRACK_BYTES = 5_000_000;
       const targetBytesArr = tracks.map((tr) =>
         tr.sizeBytes && tr.sizeBytes > 0 ? tr.sizeBytes : FALLBACK_TRACK_BYTES
       );
@@ -614,7 +720,6 @@ class MusicManager {
               doneArr[idx] = true;
             }
           } catch {
-            // Do not stall startup loading if a single audio file fails
             receivedBytesArr[idx] = targetBytesArr[idx];
             doneArr[idx] = true;
           } finally {
@@ -631,7 +736,7 @@ class MusicManager {
     return this.preloadAllPromise;
   }
 
-  private stopAllActiveSources(fadeDuration: number = 0.22) {
+  private stopAllActiveSources(fadeDuration: number = 0.25) {
     const ctx = this.ctx;
     const nodes = Array.from(this.activeNodes);
     for (const entry of nodes) {
@@ -686,7 +791,6 @@ class MusicManager {
   }
 
   public playCategory(category: MusicCategory, forceRestart: boolean = false) {
-    // Do not interrupt active user track preview from Settings Music Tester
     if (this.isPreviewing && !forceRestart) {
       if (category !== 'none') {
         this.categoryBeforePreview = category;
@@ -694,7 +798,6 @@ class MusicManager {
       return;
     }
 
-    // Already playing or loading this exact category, don't restart or layer another song
     if (
       category === this.currentCategory &&
       !forceRestart &&
@@ -714,17 +817,14 @@ class MusicManager {
       return;
     }
 
-    // Immediately silence previous category audio so menu and game music never overlap
     if (category !== this.currentCategory || forceRestart) {
-      this.stopAllActiveSources(0.22);
+      this.stopAllActiveSources(0.45);
     }
 
     const nowMs = Date.now();
-    const availableIndices = playlist
-      .map((item, idx) => ({ url: item.url, idx }))
-      .filter((entry) => (this.failedCooldowns.get(entry.url) || 0) <= nowMs);
+    const available = playlist.filter((entry) => (this.failedCooldowns.get(entry.url) || 0) <= nowMs);
 
-    if (availableIndices.length === 0) {
+    if (available.length === 0) {
       this.currentCategory = category;
       this.isLoading = false;
       this.requestToken++;
@@ -733,17 +833,65 @@ class MusicManager {
 
     this.currentCategory = category;
     const token = ++this.requestToken;
+    const pickedUrl = this.drawFromShuffleBag(
+      category,
+      available.map((t) => t.url)
+    );
+    const chosenIdx = Math.max(
+      0,
+      playlist.findIndex((t) => t.url === pickedUrl)
+    );
+    this.currentTrackIndex = chosenIdx;
 
-    // Avoid picking the exact same track twice in a row when multiple tracks exist
-    const filteredPool =
-      availableIndices.length > 1
-        ? availableIndices.filter((entry) => entry.url !== this.currentTrackUrl)
-        : availableIndices;
-    const pool = filteredPool.length > 0 ? filteredPool : availableIndices;
-    const chosen = pool[Math.floor(Math.random() * pool.length)];
-    this.currentTrackIndex = chosen.idx;
+    this.loadAndPlay(pickedUrl, category, token);
+  }
 
-    this.loadAndPlay(chosen.url, category, token);
+  public skipToNextTrack() {
+    if (this.isPreviewing || this.currentCategory === 'none') return;
+    this.playCategory(this.currentCategory, true);
+  }
+
+  private startPreviewBufferAt(buffer: AudioBuffer, offsetSec: number, trackUrl: string) {
+    const ctx = this.getAudioContext();
+    this.stopAllActiveSources(0.12);
+
+    const safeDur = Math.max(0.1, buffer.duration);
+    const clampedOffset = ((offsetSec % safeDur) + safeDur) % safeDur;
+    const now = ctx.currentTime;
+
+    const newSource = ctx.createBufferSource();
+    newSource.buffer = buffer;
+    newSource.loop = true;
+
+    const newGain = ctx.createGain();
+    newGain.gain.setValueAtTime(0.0001, now);
+    newGain.gain.linearRampToValueAtTime(1.0, now + 0.18);
+
+    newSource.connect(newGain);
+    if (this.masterGain) {
+      newGain.connect(this.masterGain);
+    }
+
+    const nodeEntry = { source: newSource, gain: newGain, timerId: null as number | null };
+    this.activeNodes.add(nodeEntry);
+    newSource.onended = () => {
+      this.activeNodes.delete(nodeEntry);
+      if (this.currentSource === newSource) {
+        this.currentSource = null;
+        this.currentGain = null;
+      }
+    };
+
+    newSource.start(0, clampedOffset);
+    this.currentSource = newSource;
+    this.currentGain = newGain;
+    this.currentBuffer = buffer;
+    this.currentTrackUrl = trackUrl;
+    this.previewStartCtxTime = now;
+    this.previewOffsetSec = clampedOffset;
+    this.previewDurationSec = buffer.duration;
+    this.isPreviewPaused = false;
+    this.startPreviewTicker();
   }
 
   public async playPreviewTrack(trackUrl: string) {
@@ -757,6 +905,9 @@ class MusicManager {
       this.categoryBeforePreview = this.currentCategory;
     }
     this.isPreviewing = true;
+    this.isPreviewPaused = false;
+    this.previewOffsetSec = 0;
+    this.previewDurationSec = 0;
     this.lastError = null;
     this.stopAllActiveSources(0.15);
 
@@ -771,35 +922,7 @@ class MusicManager {
       if (this.requestToken !== token || !this.isPreviewing) return;
 
       this.isLoading = false;
-      const now = ctx.currentTime;
-      const newSource = ctx.createBufferSource();
-      newSource.buffer = buffer;
-      newSource.loop = true;
-
-      const newGain = ctx.createGain();
-      newGain.gain.setValueAtTime(0.0001, now);
-      newGain.gain.linearRampToValueAtTime(1.0, now + 0.25);
-
-      newSource.connect(newGain);
-      if (this.masterGain) {
-        newGain.connect(this.masterGain);
-      }
-
-      const nodeEntry = { source: newSource, gain: newGain, timerId: null as number | null };
-      this.activeNodes.add(nodeEntry);
-      newSource.onended = () => {
-        this.activeNodes.delete(nodeEntry);
-        if (this.currentSource === newSource) {
-          this.currentSource = null;
-          this.currentGain = null;
-          this.notifyListeners();
-        }
-      };
-
-      newSource.start(0);
-      this.currentSource = newSource;
-      this.currentGain = newGain;
-      this.currentTrackUrl = trackUrl;
+      this.startPreviewBufferAt(buffer, 0, trackUrl);
       this.playbackEventId++;
       this.notifyListeners();
     } catch {
@@ -807,15 +930,46 @@ class MusicManager {
         this.isLoading = false;
         this.currentSource = null;
         this.currentGain = null;
+        this.currentBuffer = null;
         this.lastError = 'Файл аудіо недоступний або не знайдений';
         this.notifyListeners();
       }
     }
   }
 
+  public togglePreviewPause() {
+    if (!this.isPreviewing || !this.currentBuffer || !this.currentTrackUrl) return;
+    if (this.isPreviewPaused) {
+      this.startPreviewBufferAt(this.currentBuffer, this.previewOffsetSec, this.currentTrackUrl);
+      this.notifyListeners();
+    } else {
+      this.previewOffsetSec = this.getLivePreviewElapsed();
+      this.isPreviewPaused = true;
+      this.stopAllActiveSources(0.1);
+      this.notifyListeners();
+    }
+  }
+
+  public seekPreview(seconds: number) {
+    if (!this.isPreviewing || !this.currentBuffer || !this.currentTrackUrl) return;
+    const target = Math.max(0, Math.min(this.currentBuffer.duration - 0.05, seconds));
+    if (this.isPreviewPaused) {
+      this.previewOffsetSec = target;
+      this.notifyListeners();
+    } else {
+      this.startPreviewBufferAt(this.currentBuffer, target, this.currentTrackUrl);
+      this.notifyListeners();
+    }
+  }
+
   public stopPreview(resumeCategory?: MusicCategory) {
     if (!this.isPreviewing) return;
     this.isPreviewing = false;
+    this.isPreviewPaused = false;
+    this.previewOffsetSec = 0;
+    this.previewDurationSec = 0;
+    this.currentBuffer = null;
+    this.stopPreviewTicker();
     this.lastError = null;
     this.isLoading = false;
     this.requestToken++;
@@ -864,10 +1018,10 @@ class MusicManager {
     }
 
     this.clearMediaSession();
-    this.stopAllActiveSources(0.25);
+    this.stopAllActiveSources(0.65);
 
     const now = ctx.currentTime;
-    const fadeDuration = 0.45;
+    const fadeDuration = 0.75;
 
     const newSource = ctx.createBufferSource();
     newSource.buffer = buffer;
@@ -894,8 +1048,15 @@ class MusicManager {
       if (this.requestToken === token && this.currentCategory === category && !this.isPreviewing) {
         const playlist = this.getTracksForCategory(category);
         if (playlist.length > 0) {
-          this.currentTrackIndex = (this.currentTrackIndex + 1) % playlist.length;
-          const nextUrl = playlist[this.currentTrackIndex].url;
+          const nextUrl = this.drawFromShuffleBag(
+            category,
+            playlist.map((t) => t.url)
+          );
+          const nextIdx = Math.max(
+            0,
+            playlist.findIndex((t) => t.url === nextUrl)
+          );
+          this.currentTrackIndex = nextIdx;
           const nextToken = ++this.requestToken;
           this.loadAndPlay(nextUrl, category, nextToken);
         }
@@ -906,6 +1067,7 @@ class MusicManager {
 
     this.currentSource = newSource;
     this.currentGain = newGain;
+    this.currentBuffer = buffer;
     this.currentTrackUrl = trackUrl;
     this.playbackEventId++;
     this.notifyListeners();
@@ -913,8 +1075,11 @@ class MusicManager {
 
   public stop(fadeSeconds: number = 0.35) {
     this.isPreviewing = false;
+    this.isPreviewPaused = false;
+    this.stopPreviewTicker();
     this.currentCategory = 'none';
     this.currentTrackUrl = '';
+    this.currentBuffer = null;
     this.isLoading = false;
     this.requestToken++;
     this.stopAllActiveSources(fadeSeconds);

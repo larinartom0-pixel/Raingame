@@ -4,6 +4,7 @@ declare module 'virtual:music-manifest' {
   export interface DiscoveredTrackManifestItem {
     id: string;
     category: 'menu' | 'game' | 'battle';
+    isLegacy?: boolean;
     filename: string;
     relativeUrl: string;
     title: string;

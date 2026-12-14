@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Sparkles, SkipForward } from 'lucide-react';
+import { Sparkles, SkipForward, Music } from 'lucide-react';
 import { useGameSettings } from '../settings';
 import { LOADING_TIPS_I18N, t } from '../i18n';
 
@@ -143,8 +143,18 @@ export default function LoadingScreen({
             </div>
           </div>
 
-          {/* Bottom Lore Tip + Delayed Skip Button (> 6s) */}
-          <div className="relative z-10 w-full max-w-md flex flex-col items-center gap-3 text-center">
+          {/* Bottom Credits, Lore Tip + Delayed Skip Button (> 6s) */}
+          <div className="relative z-10 w-full max-w-md flex flex-col items-center gap-2.5 text-center">
+            <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 px-3.5 py-1.5 rounded-xl bg-black/55 border border-zinc-800/80 text-[11px] font-mono text-zinc-300">
+              <Music className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="text-zinc-500 uppercase tracking-wider text-[10px]">
+                {t(language, 'artistCreditsLabel')}:
+              </span>
+              <span className="font-bold text-amber-300">HindSightOST</span>
+              <span className="text-zinc-600">·</span>
+              <span className="font-bold text-cyan-300">Karl_Casey</span>
+            </div>
+
             <AnimatePresence mode="wait">
               <motion.p
                 key={tipIndex}

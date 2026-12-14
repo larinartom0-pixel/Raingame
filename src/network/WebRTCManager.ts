@@ -1,5 +1,5 @@
 import { NetworkPacket, RemotePlayer } from './types';
-import { SlugcatCharacterId } from '../types';
+import { RegionId, SlugcatCharacterId } from '../types';
 import { signalingClient, SignalMessage } from './SignalingClient';
 import { APP_VERSION, areVersionsMultiplayerCompatible, compareVersions, isXTestVersion } from '../version';
 import { getPersistentNickname, setPersistentNickname } from '../settings';
@@ -269,12 +269,16 @@ export class WebRTCManager {
     return true;
   }
 
-  // Automatic room matchmaking & creation:
-  // Only creates a new room if the server confirmed there are no compatible joinable rooms.
-  public async autoMatchmakeAndJoin(): Promise<boolean> {
+  // Automatic room matchmaking & creation (scoped by mode and target region SU vs SD):
+  // Only creates a new room if the server confirmed there are no compatible joinable rooms for that region.
+  public async autoMatchmakeAndJoin(
+    mode: 'normal' | 'newyear' = 'normal',
+    targetRegion: RegionId = 'SU'
+  ): Promise<boolean> {
     this.disconnect();
     this.setStatus('signaling');
     this.lastError = null;
+    const wantNewYear = mode === 'newyear';
 
     let res = await signalingClient.listRoomsDetailed();
     if (!res.ok) {
@@ -289,6 +293,8 @@ export class WebRTCManager {
 
     const compatible = res.rooms
       .filter((r) =>
+        Boolean(r.isNewYearArena) === wantNewYear &&
+        (wantNewYear || (r.region || 'SU') === targetRegion) &&
         r.playerCount < (r.maxPlayers || 12) &&
         areVersionsMultiplayerCompatible(APP_VERSION, r.version)
       )
@@ -303,13 +309,25 @@ export class WebRTCManager {
       if (ok) return true;
     }
 
+    if (wantNewYear) {
+      const nyName = `Новорічна арена #${Math.floor(Math.random() * 899 + 100)}`;
+      return await this.hostRoom(nyName, 999999, 12, true, 'SU');
+    }
+
     // Only create a new room when no compatible rooms exist or all compatible rooms were full
     const randomCycle = Math.random() < 0.08 ? 12 * 60 : (180 + Math.floor(Math.random() * (420 - 180 + 1)));
-    const roomName = `Світ Rain Game #${Math.floor(Math.random() * 899 + 100)}`;
-    return await this.hostRoom(roomName, randomCycle, 12);
+    const roomPrefix = targetRegion === 'SD' ? 'Сніжна долина' : 'Світ Rain Game';
+    const roomName = `${roomPrefix} #${Math.floor(Math.random() * 899 + 100)}`;
+    return await this.hostRoom(roomName, randomCycle, 12, false, targetRegion);
   }
 
-  public async hostRoom(roomName: string, cycleSec = 300, maxPlayers = 12): Promise<boolean> {
+  public async hostRoom(
+    roomName: string,
+    cycleSec = 300,
+    maxPlayers = 12,
+    isNewYearArena = false,
+    region: RegionId = 'SU'
+  ): Promise<boolean> {
     this.disconnect();
     this.setStatus('signaling');
     this.isRoomHost = true;
@@ -322,7 +340,9 @@ export class WebRTCManager {
       version: APP_VERSION,
       cycleDurationSeconds: cycleSec,
       maxPlayers,
-      friendlyFire: true
+      friendlyFire: true,
+      isNewYearArena,
+      region,
     });
 
     if (!res.success || !res.room) {

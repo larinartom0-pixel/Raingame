@@ -3,10 +3,10 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   Users, Plus, Globe, RefreshCw, X, Shield, 
   AlertCircle, Wifi, Play, ChevronRight,
-  Cpu, Clock, User
+  Cpu, Clock, User, Snowflake
 } from 'lucide-react';
 import { RoomInfo } from '../network/types';
-import { SlugcatCharacterId, SLUGCAT_CHARACTERS } from '../types';
+import { RegionId, SlugcatCharacterId, SLUGCAT_CHARACTERS, getRegionByLocationId } from '../types';
 import { signalingClient } from '../network/SignalingClient';
 import { webRTCManager } from '../network/WebRTCManager';
 import { distributedSimulation } from '../network/DistributedSimulation';
@@ -17,6 +17,7 @@ import { CHARACTER_I18N, t } from '../i18n';
 interface MultiplayerLobbyModalProps {
   isOpen: boolean;
   onClose: () => void;
+  lobbyMode?: 'normal' | 'newyear';
   selectedCharacter?: SlugcatCharacterId;
   onSelectCharacter?: (charId: SlugcatCharacterId) => void;
   onConnectedToRoom?: (roomId: string, isHost: boolean) => void;
@@ -25,10 +26,12 @@ interface MultiplayerLobbyModalProps {
 export default function MultiplayerLobbyModal({
   isOpen,
   onClose,
+  lobbyMode = 'normal',
   selectedCharacter = 'survivor',
   onSelectCharacter,
   onConnectedToRoom
 }: MultiplayerLobbyModalProps) {
+  const isNewYearLobby = lobbyMode === 'newyear';
   const { language: lang } = useGameSettings();
   const [activeTab, setActiveTab] = useState<'rooms' | 'create'>('rooms');
   
@@ -54,7 +57,7 @@ export default function MultiplayerLobbyModal({
     setPlayerName(getPersistentNickname());
     checkServerHealth();
     fetchRooms();
-  }, [isOpen]);
+  }, [isOpen, lobbyMode]);
 
   const checkServerHealth = async () => {
     setServerStatus('checking');
@@ -67,7 +70,7 @@ export default function MultiplayerLobbyModal({
     setErrorMessage(null);
     try {
       const list = await signalingClient.listRooms();
-      setRooms(list);
+      setRooms(list.filter((r) => Boolean(r.isNewYearArena) === isNewYearLobby));
     } catch {
       setErrorMessage('Не вдалося отримати список кімнат');
     } finally {
@@ -83,7 +86,21 @@ export default function MultiplayerLobbyModal({
     setIsAutoJoining(true);
     setErrorMessage(null);
 
-    const success = await webRTCManager.autoMatchmakeAndJoin();
+    let initialRegion: RegionId = 'SU';
+    if (lobbyMode === 'normal') {
+      try {
+        const rawSave = localStorage.getItem('rain_world_player_progress');
+        if (rawSave) {
+          const parsed = JSON.parse(rawSave);
+          const reg = getRegionByLocationId(parsed?.lastLocationId);
+          if (reg === 'SD') initialRegion = 'SD';
+        }
+      } catch {
+        // Default SU
+      }
+    }
+
+    const success = await webRTCManager.autoMatchmakeAndJoin(lobbyMode, initialRegion);
     setIsAutoJoining(false);
 
     if (success && webRTCManager.currentRoomId) {
@@ -137,12 +154,16 @@ export default function MultiplayerLobbyModal({
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3.5 border-b border-zinc-800 bg-black/60">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-cyan-950/80 border border-cyan-500/50 flex items-center justify-center text-cyan-400">
-                <Globe className="w-4 h-4" />
+              <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+                isNewYearLobby
+                  ? 'bg-sky-950/80 border border-sky-400/50 text-sky-300'
+                  : 'bg-cyan-950/80 border border-cyan-500/50 text-cyan-400'
+              }`}>
+                {isNewYearLobby ? <Snowflake className="w-4 h-4" /> : <Globe className="w-4 h-4" />}
               </div>
               <div>
                 <h2 className="text-sm font-bold font-mono tracking-wider text-white">
-                  {t(lang, 'lobbyTitle')}
+                  {isNewYearLobby ? t(lang, 'lobbyNewYearTitle') : t(lang, 'lobbyTitle')}
                 </h2>
                 <div className="flex items-center gap-2 text-[10px] text-zinc-400">
                   <span>{t(lang, 'lobbyGateway')}</span>
@@ -248,24 +269,38 @@ export default function MultiplayerLobbyModal({
             )}
 
             <div className="space-y-4">
-              {/* 1. AUTO-MATCHMAKING BANNER: "гра сама создає комнату єслі їх нету або всі заповнені з рандомним таймером циклов та 12 слотами гравців" */}
-              <div className="p-4 rounded-2xl bg-gradient-to-r from-cyan-950/90 via-zinc-900 to-emerald-950/90 border-2 border-cyan-500/60 shadow-[0_0_25px_rgba(6,182,212,0.25)] flex flex-col sm:flex-row items-center justify-between gap-4">
+              {/* 1. AUTO-MATCHMAKING BANNER */}
+              <div className={`p-4 rounded-2xl border-2 flex flex-col sm:flex-row items-center justify-between gap-4 ${
+                isNewYearLobby
+                  ? 'bg-gradient-to-r from-sky-950/90 via-slate-900 to-indigo-950/90 border-sky-400/60 shadow-[0_0_25px_rgba(56,189,248,0.25)]'
+                  : 'bg-gradient-to-r from-cyan-950/90 via-zinc-900 to-emerald-950/90 border-cyan-500/60 shadow-[0_0_25px_rgba(6,182,212,0.25)]'
+              }`}>
                 <div className="flex items-center gap-3.5 text-left">
-                  <div className="w-12 h-12 rounded-2xl bg-cyan-500/20 border border-cyan-400 flex items-center justify-center shrink-0 text-cyan-300 shadow-md">
-                    <Globe className="w-6 h-6 animate-pulse" />
+                  <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-md ${
+                    isNewYearLobby
+                      ? 'bg-sky-500/20 border border-sky-300 text-sky-200'
+                      : 'bg-cyan-500/20 border border-cyan-400 text-cyan-300'
+                  }`}>
+                    {isNewYearLobby ? <Snowflake className="w-6 h-6 animate-pulse" /> : <Globe className="w-6 h-6 animate-pulse" />}
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded bg-cyan-400/20 text-cyan-300 border border-cyan-400/30 text-[9px] font-mono font-bold">
+                      <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold border ${
+                        isNewYearLobby
+                          ? 'bg-sky-400/20 text-sky-200 border-sky-300/30'
+                          : 'bg-cyan-400/20 text-cyan-300 border-cyan-400/30'
+                      }`}>
                         {t(lang, 'lobbyAutoBadge')}
                       </span>
-                      <span className="text-[10px] text-emerald-400 font-mono">{t(lang, 'lobbySlotsDesc')}</span>
+                      <span className="text-[10px] text-emerald-400 font-mono">
+                        {isNewYearLobby ? t(lang, 'lobbyNewYearSlotsDesc') : t(lang, 'lobbySlotsDesc')}
+                      </span>
                     </div>
                     <h3 className="text-base font-bold text-white font-mono mt-0.5">
-                      {t(lang, 'lobbyQuickJoinTitle')}
+                      {isNewYearLobby ? t(lang, 'newYearArenaTitle') : t(lang, 'lobbyQuickJoinTitle')}
                     </h3>
                     <p className="text-xs text-zinc-400 max-w-sm">
-                      {t(lang, 'lobbyQuickJoinDesc')}
+                      {isNewYearLobby ? t(lang, 'lobbyNewYearQuickDesc') : t(lang, 'lobbyQuickJoinDesc')}
                     </p>
                   </div>
                 </div>
@@ -273,7 +308,11 @@ export default function MultiplayerLobbyModal({
                 <button
                   onClick={handleAutoMatchmake}
                   disabled={isAutoJoining || Boolean(joiningRoomId)}
-                  className="w-full sm:w-auto px-6 py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black font-mono font-bold text-sm flex items-center justify-center gap-2.5 cursor-pointer shadow-lg shadow-cyan-500/30 transition-all active:scale-95 disabled:opacity-50 shrink-0"
+                  className={`w-full sm:w-auto px-6 py-3 rounded-xl text-black font-mono font-bold text-sm flex items-center justify-center gap-2.5 cursor-pointer shadow-lg transition-all active:scale-95 disabled:opacity-50 shrink-0 ${
+                    isNewYearLobby
+                      ? 'bg-sky-400 hover:bg-sky-300 shadow-sky-400/30'
+                      : 'bg-cyan-500 hover:bg-cyan-400 shadow-cyan-500/30'
+                  }`}
                 >
                   {isAutoJoining ? (
                     <>
@@ -283,7 +322,7 @@ export default function MultiplayerLobbyModal({
                   ) : (
                     <>
                       <Play className="w-4 h-4 fill-black" />
-                      <span>{t(lang, 'lobbyPlayOnline')}</span>
+                      <span>{isNewYearLobby ? t(lang, 'lobbyNewYearPlayOnline') : t(lang, 'lobbyPlayOnline')}</span>
                     </>
                   )}
                 </button>
@@ -314,7 +353,9 @@ export default function MultiplayerLobbyModal({
                 ) : rooms.length === 0 ? (
                   <div className="py-8 border border-dashed border-zinc-800 rounded-xl flex flex-col items-center justify-center text-center p-5 text-zinc-500 space-y-2">
                     <Users className="w-8 h-8 text-zinc-600" />
-                    <p className="text-xs font-bold text-zinc-300">{t(lang, 'lobbyNoRooms')}</p>
+                    <p className="text-xs font-bold text-zinc-300">
+                      {isNewYearLobby ? t(lang, 'lobbyNewYearNoRooms') : t(lang, 'lobbyNoRooms')}
+                    </p>
                     <p className="text-[11px] text-zinc-500 max-w-sm">
                       {t(lang, 'lobbyNoRoomsHint')}
                     </p>
@@ -346,6 +387,15 @@ export default function MultiplayerLobbyModal({
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-bold text-sm text-white font-mono">{room.name}</span>
+                              {!room.isNewYearArena && (
+                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border ${
+                                  room.region === 'SD'
+                                    ? 'bg-sky-950/70 border-sky-500/60 text-sky-300'
+                                    : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                                }`}>
+                                  {room.region === 'SD' ? t(lang, 'regionSdBadge') : t(lang, 'regionSuBadge')}
+                                </span>
+                              )}
                               <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-zinc-800 text-zinc-400">
                                 {room.id}
                               </span>
@@ -366,7 +416,10 @@ export default function MultiplayerLobbyModal({
                               <span>•</span>
                               <span className="flex items-center gap-1">
                                 <Clock className="w-3 h-3 text-cyan-400" />
-                                {t(lang, 'lobbyCycle')} {Math.floor(room.cycleRemainingSeconds / 60)}:{String(room.cycleRemainingSeconds % 60).padStart(2, '0')}
+                                {t(lang, 'lobbyCycle')}{' '}
+                                {room.isNewYearArena || room.cycleRemainingSeconds >= 99999
+                                  ? '∞'
+                                  : `${Math.floor(room.cycleRemainingSeconds / 60)}:${String(room.cycleRemainingSeconds % 60).padStart(2, '0')}`}
                               </span>
                               <span>•</span>
                               <span className="text-emerald-400 font-bold">
