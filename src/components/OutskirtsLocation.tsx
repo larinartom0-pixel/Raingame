@@ -1429,6 +1429,7 @@ export default function OutskirtsLocation({
       setCycleTotalDuration(freshDur);
       setCycleSecondsLeft(freshDur);
       localStormSeconds = 0;
+      shelterFloodWarned = false;
       syncStormUi(false, 0);
       soundEngine.setStormVolume(0);
 
@@ -1568,6 +1569,7 @@ export default function OutskirtsLocation({
       pipeTransit = null;
       lastTransitTimestamp = 0;
       localStormSeconds = 0;
+      shelterFloodWarned = false;
       pounceChargeTimer = 0;
       prevJumpPressed = false;
       denDamageTimer = 0;
@@ -1736,9 +1738,7 @@ export default function OutskirtsLocation({
             }));
           nextPearls = [...otherPearls, ...curShelterPearls];
         }
-        if (!save.hibernated || isMultiplayerActiveRef.current) {
-          nextFood = Math.max(0, foodCountRef.current - cfg.requiredFood);
-        }
+        nextFood = Math.max(0, foodCountRef.current - cfg.requiredFood);
       } else {
         nextFood = Math.min(cfg.maxFood, save.food ?? 0);
       }
@@ -3262,6 +3262,7 @@ export default function OutskirtsLocation({
         }
       } else if (packet.type === 'CYCLE_SYNC') {
         if (newYearModeRef.current === 'none') {
+          cycleSecondsLeftRef.current = packet.cycleRemainingSeconds;
           setCycleSecondsLeft(packet.cycleRemainingSeconds);
         }
       }
@@ -3296,6 +3297,7 @@ export default function OutskirtsLocation({
     let pipeTransit: PipeTransitState | null = null;
     let lastTransitTimestamp = 0;
     let localStormSeconds = 0;
+    let shelterFloodWarned = false;
     let pounceChargeTimer = 0;
     let prevJumpPressed = false;
     let denDamageTimer = 0;
@@ -4945,9 +4947,14 @@ export default function OutskirtsLocation({
       const isPhysicallySafeInShelter =
         Boolean(physicalRoomLoc.isShelterRoom) || (!frozenBodyRef.current && inShelterChamberRef.current);
       const isPhysicallyInDen = Boolean(physicalRoomLoc.isLizardDenRoom);
+      const shelterFlooded =
+        newYearModeRef.current === 'none' &&
+        cycleSecondsLeftRef.current <= 0 &&
+        activeRegionRef.current !== 'SD' &&
+        localStormSeconds >= 60.0;
 
       if (rainDangerTimerRef.current > 0) {
-        const rainDecayRate = isPhysicallySafeInShelter ? 3.0 : 1.0;
+        const rainDecayRate = isPhysicallySafeInShelter && !shelterFlooded ? 3.0 : 1.0;
         rainDangerTimerRef.current = Math.max(0, rainDangerTimerRef.current - delta * rainDecayRate);
       }
 
@@ -5030,13 +5037,19 @@ export default function OutskirtsLocation({
           }
         } else if (
           activeRegionRef.current !== 'SD' &&
-          !isPhysicallySafeInShelter &&
-          !isPhysicallyInDen &&
+          (!(isPhysicallySafeInShelter || isPhysicallyInDen) || shelterFlooded) &&
           player.state !== 'dead' &&
           player.state !== 'sleeping' &&
+          !isHibernatingRef.current &&
+          !isSpectatingRef.current &&
           !frozenBodyRef.current
         ) {
-          const dps = 1.0 / 60.0;
+          const inBreachedShelter = isPhysicallySafeInShelter || isPhysicallyInDen;
+          if (inBreachedShelter && shelterFlooded && !shelterFloodWarned) {
+            shelterFloodWarned = true;
+            setLastAction(tr(settingsRef.current.language, 'shelterFloodWarning'));
+          }
+          const dps = inBreachedShelter ? (1.0 / 18.0) : (1.0 / 60.0);
           player.hp = Math.max(0, player.hp - dps * delta);
           if (rainDangerTimerRef.current < 10) {
             musicManager.playCategory('battle');
@@ -5047,13 +5060,18 @@ export default function OutskirtsLocation({
             player.vy = -2.5;
             setIsDead(true);
             if (isMultiplayerActiveRef.current) freezeLocalPlayerBody('dead');
-            setLastAction('Нищівна злива змила слимакокота! Цикл закінчено трагічно.');
+            setLastAction(
+              inBreachedShelter
+                ? tr(settingsRef.current.language, 'shelterFloodDeathReason')
+                : 'Нищівна злива змила слимакокота! Цикл закінчено трагічно.'
+            );
             if (!isSoundMutedRef.current) soundEngine.playThunder();
           }
         }
       } else {
-        if (localStormSeconds > 0 || lastUiStormActive) {
+        if (localStormSeconds > 0 || lastUiStormActive || shelterFloodWarned) {
           localStormSeconds = 0;
+          shelterFloodWarned = false;
           syncStormUi(false, 0);
           soundEngine.setStormVolume(0);
         }
@@ -8048,6 +8066,15 @@ export default function OutskirtsLocation({
             }
           }
         }
+        if (localStormSeconds >= 60.0 && (activeLoc.isShelterRoom || inShelterChamberRef.current)) {
+          const floodFrac = Math.min(1, (localStormSeconds - 60.0) / 18.0);
+          const waterH = Math.max(24, floodFrac * viewH * 0.72);
+          const waterTop = camera.y + viewH - waterH;
+          ctx.fillStyle = `rgba(14, 116, 144, ${(0.28 + floodFrac * 0.34).toFixed(3)})`;
+          ctx.fillRect(camera.x - 20, waterTop, viewW + 40, waterH + 20);
+          ctx.fillStyle = 'rgba(125, 211, 252, 0.45)';
+          ctx.fillRect(camera.x - 20, waterTop, viewW + 40, 2);
+        }
         ctx.restore();
       }
 
@@ -9377,8 +9404,8 @@ export default function OutskirtsLocation({
       </AnimatePresence>
 
       {/* Top Ambient Control Bar */}
-      <div className="w-full flex items-center justify-between px-2 py-2 sm:px-4 sm:py-3 z-50 bg-gradient-to-b from-black/85 to-transparent">
-        <div className="flex items-center gap-2 sm:gap-3">
+      <div className="w-full flex items-center justify-between gap-2 px-2 py-2 sm:px-4 sm:py-3 z-50 bg-gradient-to-b from-black/85 to-transparent">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink overflow-hidden">
           <button
             onClick={() => {
               isExitingRef.current = true;
@@ -9386,7 +9413,7 @@ export default function OutskirtsLocation({
               webRTCManager.disconnect();
               onBack();
             }}
-            className="p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 hover:bg-zinc-900 text-zinc-400 hover:text-white transition-all cursor-pointer flex items-center gap-1.5 text-xs font-mono tracking-wider shadow-sm active:scale-95"
+            className="p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 hover:bg-zinc-900 text-zinc-400 hover:text-white transition-all cursor-pointer flex items-center gap-1.5 text-xs font-mono tracking-wider shadow-sm active:scale-95 shrink-0"
             title={t(lang, 'backToMenu')}
           >
             <ArrowLeft className="w-3.5 h-3.5" />
@@ -9396,7 +9423,7 @@ export default function OutskirtsLocation({
           {/* Multiplayer Room indicator if connected */}
           {networkStatus === 'connected' && (
             <div 
-              className="px-2 py-1 rounded-lg border border-emerald-500/50 bg-emerald-950/70 text-emerald-300 font-mono text-[10px] flex items-center gap-1 shadow-sm"
+              className="px-2 py-1 rounded-lg border border-emerald-500/50 bg-emerald-950/70 text-emerald-300 font-mono text-[10px] flex items-center gap-1 shadow-sm shrink-0"
               title={`${webRTCManager.currentRoomId}`}
             >
               <Globe className="w-3 h-3 text-emerald-400" />
@@ -9423,11 +9450,11 @@ export default function OutskirtsLocation({
 
           {/* Current Room Badge (Non-teleport indicator) */}
           <div
-            className="px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 text-amber-300/90 flex items-center gap-1.5 text-xs font-mono tracking-wider shadow-sm"
+            className="px-2.5 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 text-amber-300/90 flex items-center gap-1.5 text-xs font-mono tracking-wider shadow-sm min-w-0"
             title={currentLocation.name}
           >
             <MapIcon className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span className="font-bold hidden sm:inline truncate max-w-[170px]">{currentLocation.name.split(' (')[0]}</span>
+            <span className="font-bold hidden sm:inline truncate max-w-[140px] lg:max-w-[190px]">{currentLocation.name.split(' (')[0]}</span>
           </div>
 
           {/* Safari World & Room Mini-Map Button (Safari Mode Only) */}
@@ -9440,7 +9467,7 @@ export default function OutskirtsLocation({
                 setWorldMapTab(customLocation ? 'room' : 'world');
                 setShowSafariWorldMap(true);
               }}
-              className="px-2.5 py-1.5 rounded-lg border border-emerald-500/70 bg-emerald-950/60 hover:bg-emerald-900/75 text-emerald-200 hover:text-white transition-all cursor-pointer flex items-center gap-1.5 text-xs font-mono tracking-wider shadow-[0_0_12px_rgba(16,185,129,0.25)] active:scale-95"
+              className="px-2.5 py-1.5 rounded-lg border border-emerald-500/70 bg-emerald-950/60 hover:bg-emerald-900/75 text-emerald-200 hover:text-white transition-all cursor-pointer flex items-center gap-1.5 text-xs font-mono tracking-wider shadow-[0_0_12px_rgba(16,185,129,0.25)] active:scale-95 shrink-0"
               title={t(lang, 'safariWorldMapTitle')}
             >
               <Compass className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -9449,8 +9476,8 @@ export default function OutskirtsLocation({
           )}
         </div>
 
-        {/* Action / State ticker (Hidden on mobile to save space) */}
-        <div className="hidden md:flex items-center gap-2">
+        {/* Action / State ticker (Hidden on mobile/narrow viewports to prevent overlap) */}
+        <div className="hidden lg:flex items-center gap-2 min-w-0 shrink">
           {telemetry.state === 'dead' ? (
             <div className="px-3 py-1 rounded border border-red-800/80 bg-red-950/70 text-[10px] font-mono text-red-300 flex items-center gap-1.5 animate-pulse">
               <Skull className="w-3.5 h-3.5 text-red-400" />
@@ -9464,7 +9491,7 @@ export default function OutskirtsLocation({
         </div>
 
         {/* Right side compact controls */}
-        <div className="flex items-center gap-1 sm:gap-2">
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           {/* Fullscreen Button */}
           <button
             onClick={toggleFullscreen}

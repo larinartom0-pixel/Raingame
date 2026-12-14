@@ -128,7 +128,7 @@ export const DEFAULT_OUTSKIRTS_LOCATION: CustomLocationData = {
   transitPipes: [
     // Local internal shortcuts
     { id: 'su-sc-1', startX: 140, startY: 438, endX: 460, endY: 178, label: 'Тунель-шлях 1' },
-    { id: 'su-sc-2', startX: 680, startY: 556, endX: 900, endY: 398, label: 'Тунель-шлях 2' },
+    { id: 'su-sc-2', startX: 605, startY: 556, endX: 900, endY: 398, label: 'Тунель-шлях 2' },
 
     // Entrance to dedicated Shelter SU-S01
     {
@@ -581,7 +581,7 @@ export const CHIMNEY_CANOPY_LOCATION: CustomLocationData = {
   ],
   transitPipes: [
     { id: 'cc-sc-1', startX: 290, startY: 378, endX: 430, endY: 628, label: 'Шахта C01-1' },
-    { id: 'cc-sc-2', startX: 800, startY: 508, endX: 940, endY: 238, label: 'Шахта C01-2' },
+    { id: 'cc-sc-2', startX: 870, startY: 508, endX: 940, endY: 238, label: 'Шахта C01-2' },
 
     {
       id: 'cc-pipe-shelter',
@@ -757,7 +757,7 @@ export const SHADED_CITADEL_LOCATION: CustomLocationData = {
     { id: 'sh-batfly-2', type: 'batfly', x: 900, y: 260 },
     { id: 'sh-rock-1', type: 'rock', x: 190, y: 660 },
     { id: 'sh-rock-2', type: 'rock', x: 740, y: 340 },
-    { id: 'sh-rock-3', type: 'rock', x: 1320, y: 660 },
+    { id: 'sh-rock-3', type: 'rock', x: 1380, y: 660 },
     { id: 'sh-berry-1', type: 'berry', x: 480, y: 150 },
     { id: 'sh-berry-2', type: 'berry', x: 560, y: 150 },
     { id: 'sh-berry-3', type: 'berry', x: 640, y: 150 },
@@ -854,7 +854,7 @@ export const GREAT_HALL_LOCATION: CustomLocationData = {
       label: '➔ ВХІДНИЙ ДВІР (A01)',
       targetLocationId: 'outskirts-default',
       targetSpawnX: 640,
-      targetSpawnY: 165
+      targetSpawnY: 160
     },
 
     // South-West Ground -> SU_A02 Lower Drains
@@ -867,15 +867,15 @@ export const GREAT_HALL_LOCATION: CustomLocationData = {
       label: '➔ НИЖНІ ВОДОСТОКИ (A02)',
       targetLocationId: 'drainage-system',
       targetSpawnX: 720,
-      targetSpawnY: 245
+      targetSpawnY: 240
     },
 
     // South-East Ground -> SU_D01 Old Tunnels
     {
       id: 'gh-pipe-to-south',
-      startX: 1980,
+      startX: 2160,
       startY: 1256,
-      endX: 1980,
+      endX: 2160,
       endY: 1300,
       label: '➔ СТАРІ ТУНЕЛІ (D01)',
       targetLocationId: 'outskirts-south',
@@ -893,7 +893,7 @@ export const GREAT_HALL_LOCATION: CustomLocationData = {
       label: '➔ ЗАТІНЕНІ ГАЛЕРЕЇ (C02)',
       targetLocationId: 'shaded-citadel',
       targetSpawnX: 830,
-      targetSpawnY: 325
+      targetSpawnY: 320
     },
 
     // East Mid -> SU_D02 Broken Bridge
@@ -1008,7 +1008,7 @@ export const OUTSKIRTS_SOUTH_LOCATION: CustomLocationData = {
       endY: 170,
       label: '➔ ВЕЛИКА ЗАЛА (H01)',
       targetLocationId: 'outskirts-great-hall',
-      targetSpawnX: 1980,
+      targetSpawnX: 2160,
       targetSpawnY: 1220
     },
 
@@ -1706,7 +1706,7 @@ export const SD_ENTRY_LOCATION: CustomLocationData = {
   items: [
     { id: 'sd-e-spear-1', type: 'spear', x: 490, y: 645 },
     { id: 'sd-e-rock-1', type: 'rock', x: 310, y: 740 },
-    { id: 'sd-e-snow-1', type: 'snowball', x: 750, y: 740 },
+    { id: 'sd-e-snow-1', type: 'snowball', x: 880, y: 740 },
     { id: 'sd-e-snow-2', type: 'snowball', x: 1480, y: 740 },
     { id: 'sd-e-berry-1', type: 'berry', x: 820, y: 460 },
     { id: 'sd-e-berry-2', type: 'berry', x: 1180, y: 635 },
@@ -1778,8 +1778,8 @@ export const SD_PLAINS_WEST_LOCATION: CustomLocationData = {
       endY: 405,
       label: '➔ МОРОЗНА УЛОГОВИНА (SD_B01)',
       targetLocationId: 'sd-frost-basin',
-      targetSpawnX: 950,
-      targetSpawnY: 710
+      targetSpawnX: 965,
+      targetSpawnY: 610
     },
     {
       id: 'sd-pw-to-peaks',
@@ -1828,8 +1828,8 @@ export const SD_PLAINS_WEST_LOCATION: CustomLocationData = {
     { id: 'sd-pw-espear-1', type: 'explosive_spear', x: 2340, y: 480 },
     { id: 'sd-pw-rock-1', type: 'rock', x: 920, y: 810 },
     { id: 'sd-pw-rock-2', type: 'rock', x: 2790, y: 750 },
-    { id: 'sd-pw-snow-1', type: 'snowball', x: 390, y: 810 },
-    { id: 'sd-pw-snow-2', type: 'snowball', x: 1510, y: 810 },
+    { id: 'sd-pw-snow-1', type: 'snowball', x: 390, y: 760 },
+    { id: 'sd-pw-snow-2', type: 'snowball', x: 1410, y: 700 },
     { id: 'sd-pw-snow-3', type: 'snowball', x: 2510, y: 810 },
     { id: 'sd-pw-berry-1', type: 'berry', x: 860, y: 490 },
     { id: 'sd-pw-berry-2', type: 'berry', x: 1340, y: 700 },
@@ -1878,10 +1878,10 @@ export const SD_FROST_BASIN_LOCATION: CustomLocationData = {
     },
     {
       id: 'sd-fb-to-plains',
-      startX: 950,
-      startY: 746,
-      endX: 950,
-      endY: 786,
+      startX: 965,
+      startY: 636,
+      endX: 965,
+      endY: 676,
       label: '▼ БЕЗКРАЇ РІВНИНИ (SD_H01)',
       targetLocationId: 'sd-plains-west',
       targetSpawnX: 1660,
@@ -1982,13 +1982,13 @@ export const SD_HIGH_PEAKS_LOCATION: CustomLocationData = {
     {
       id: 'sd-hp-to-hills',
       startX: 1080,
-      startY: 1426,
+      startY: 1371,
       endX: 1080,
-      endY: 1466,
+      endY: 1411,
       label: '▼ ЗАСНІЖЕНІ ПАГОРБИ (SD_D01)',
       targetLocationId: 'sd-hills-center',
       targetSpawnX: 1120,
-      targetSpawnY: 280
+      targetSpawnY: 270
     },
     {
       id: 'sd-hp-to-shelter',
@@ -2096,7 +2096,7 @@ export const SD_HILLS_CENTER_LOCATION: CustomLocationData = {
       label: '▲ ВИСОКІ ВЕРШИНИ (SD_C01)',
       targetLocationId: 'sd-high-peaks',
       targetSpawnX: 1080,
-      targetSpawnY: 1390
+      targetSpawnY: 1345
     },
     {
       id: 'sd-hc-to-glacier',
@@ -2119,7 +2119,7 @@ export const SD_HILLS_CENTER_LOCATION: CustomLocationData = {
     { id: 'sd-hc-spear-1', type: 'spear', x: 950, y: 460 },
     { id: 'sd-hc-rock-1', type: 'rock', x: 640, y: 730 },
     { id: 'sd-hc-cherry-1', type: 'cherrybomb', x: 1830, y: 490 },
-    { id: 'sd-hc-snow-1', type: 'snowball', x: 290, y: 840 },
+    { id: 'sd-hc-snow-1', type: 'snowball', x: 210, y: 840 },
     { id: 'sd-hc-snow-2', type: 'snowball', x: 1960, y: 840 },
     { id: 'sd-hc-berry-1', type: 'berry', x: 510, y: 680 },
     { id: 'sd-hc-berry-2', type: 'berry', x: 1360, y: 665 },
@@ -2167,7 +2167,7 @@ export const SD_GREAT_GLACIER_LOCATION: CustomLocationData = {
       id: 'sd-gg-sc1',
       startX: 1180,
       startY: 1156,
-      endX: 2920,
+      endX: 3260,
       endY: 1156,
       label: 'Льодовий шлюз'
     },
@@ -2241,8 +2241,8 @@ export const SD_GREAT_GLACIER_LOCATION: CustomLocationData = {
     { id: 'sd-gg-spear-2', type: 'spear', x: 2520, y: 690 },
     { id: 'sd-gg-espear-1', type: 'explosive_spear', x: 1740, y: 290 },
     { id: 'sd-gg-rock-1', type: 'rock', x: 1260, y: 1160 },
-    { id: 'sd-gg-snow-1', type: 'snowball', x: 520, y: 1160 },
-    { id: 'sd-gg-snow-2', type: 'snowball', x: 2150, y: 1160 },
+    { id: 'sd-gg-snow-1', type: 'snowball', x: 410, y: 1160 },
+    { id: 'sd-gg-snow-2', type: 'snowball', x: 2250, y: 1160 },
     { id: 'sd-gg-berry-1', type: 'berry', x: 680, y: 1050 },
     { id: 'sd-gg-berry-2', type: 'berry', x: 1840, y: 1040 },
     { id: 'sd-gg-berry-3', type: 'berry', x: 1660, y: 560 },

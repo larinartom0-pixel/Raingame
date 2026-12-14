@@ -13,6 +13,28 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '2.1.0',
+    date: '2026-12-14',
+    title: {
+      uk: 'Патч 2.1: Виправлення списання їжі після сну, прохідних труб та анти-афк зливи в укриттях',
+      en: 'Patch 2.1: Post-Sleep Food Deduction, Fixed Buried Pipes & Anti-Stall Shelter Flooding',
+    },
+    changes: {
+      uk: [
+        'Виправлено баг із ячейками їжі: тепер після успішної гібернації (сну в укритті) обовʼязкові ячейки їжі завжди коректно списуються і в одиночній грі, і в мультиплеєрі.',
+        'Виправлено геометрію труб-переходів між кімнатами (в Окраїнах та Сніжній долині, зокрема SD_B01 → SD_H01), які раніше спавнилися всередині твердих платформ чи схилів і до них неможливо було дістатися, а також перенесено закопані предмети на відкриту поверхню.',
+        'Механіка проти затягування циклу на першій локації (Окраїни): через 60 секунд після завершення таймера циклу смертельна злива починає затоплювати укриття та лігва і топить несплячих гравців (тих, хто вже спить у сплячці, це не стосується).',
+        'Покращено адаптацію верхньої панелі на мобільних екранах, щоб назви кімнати й підказки не накладалися одна на одну.',
+      ],
+      en: [
+        'Fixed post-hibernation food consumption: required food pips are now consistently deducted after sleeping in both singleplayer and multiplayer.',
+        'Relocated transit pipe portals, paired spawns, and buried items out of solid platforms and hills across Outskirts and Snow Valley rooms (including SD_B01 → SD_H01).',
+        'Anti-stall Overtime Flooding in Region 1 (Outskirts): 60 seconds after the cycle timer reaches 0, torrential rain breaches shelters and lizard dens to drown awake players stalling the cycle (hibernating/sleeping players remain completely safe).',
+        'Improved mobile top-bar flex layout to prevent room badges and status tickers from overlapping.',
+      ],
+    },
+  },
+  {
     version: '2.0.0',
     date: '2026-12-14',
     title: {

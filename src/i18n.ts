@@ -310,6 +310,8 @@ export const TRANSLATIONS = {
     gateKarmaUnlocked: 'Брама Карми V відчиняється!',
     gateMigratingRegion: 'Перехід на сервер регіону...',
     freezeDeathReason: 'Замерз у Сніжній долині',
+    shelterFloodWarning: '🌊 Злива прорвала укриття! Несплячі слимакокоти потонуть!',
+    shelterFloodDeathReason: 'Злива затопила укриття після завершення циклу — несплячий слимакокіт потонув!',
   },
   en: {
     introSubtitle1: 'Atmospheric intro art with an interactive Slugcat',
@@ -540,6 +542,8 @@ export const TRANSLATIONS = {
     gateKarmaUnlocked: 'Karma V Gate opening!',
     gateMigratingRegion: 'Migrating to region server...',
     freezeDeathReason: 'Froze in Snow Valley',
+    shelterFloodWarning: '🌊 The downpour breached the shelter! Awake slugcats will drown!',
+    shelterFloodDeathReason: 'Floodwaters breached the shelter after cycle overtime — Slugcat drowned!',
   },
 } as const;
 

@@ -19,9 +19,9 @@ export function isXTestVersion(ver?: string): boolean {
 const BASE_APP_VERSION: string = (() => {
   const candidate =
     (devInjectedVersion && devInjectedVersion.trim()) ||
-    (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.0.0');
+    (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.1.0');
   const clean = String(candidate).replace(/^v/i, '').trim();
-  return isValidSemver(clean) ? clean : '2.0.0';
+  return isValidSemver(clean) ? clean : '2.1.0';
 })();
 
 export const APP_VERSION: string =
