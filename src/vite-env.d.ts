@@ -3,7 +3,7 @@
 declare module 'virtual:music-manifest' {
   export interface DiscoveredTrackManifestItem {
     id: string;
-    category: 'menu' | 'game' | 'battle';
+    category: 'menu' | 'game' | 'battle' | 'cold';
     isLegacy?: boolean;
     filename: string;
     relativeUrl: string;

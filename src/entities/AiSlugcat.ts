@@ -247,6 +247,8 @@ export class AiSlugcat {
 
   public warmth: number = 100;
   public coldImmune: boolean = false;
+  private isWarmingAtLantern: boolean = false;
+  private activeHeatSourceId: string | null = null;
 
   public update(
     delta: number,
@@ -380,14 +382,14 @@ export class AiSlugcat {
       const myCy = this.y + this.height / 2;
       let heatGain = 0;
       for (const hs of sdColdContext.heatSources) {
-        const radius = hs.radius ?? 155;
+        const radius = hs.radius ?? 185;
         const dist = Math.hypot(myCx - hs.x, myCy - hs.y);
         if (dist <= radius) {
-          const factor = 1 - (dist / radius) * 0.45;
-          heatGain = Math.max(heatGain, (hs.heatRate ?? 4.4) * factor);
+          const factor = 1 - (dist / radius) * 0.32;
+          heatGain = Math.max(heatGain, (hs.heatRate ?? 7.5) * factor);
         }
       }
-      const shelterChillMult = sdColdContext.isShelter ? 0.55 : 1.0;
+      const shelterChillMult = sdColdContext.isShelter ? 0.45 : 1.0;
       const chill = sdColdContext.ambientChill * shelterChillMult;
       this.warmth = Math.max(0, Math.min(100, this.warmth + (heatGain - chill) * delta));
       if (this.warmth <= 0) {
@@ -1334,17 +1336,44 @@ export class AiSlugcat {
         targetX = this.patrolTargetX;
         targetY = this.patrolTargetY;
       }
-    } else if (sdColdContext?.isSnowValley && !this.coldImmune && this.warmth < 44 && sdColdContext.heatSources.length > 0 && (!nearestLiz || nearestLiz.dist > 260)) {
-      // Cold in Snow Valley -> seek nearest Lantern heat source!
-      const nearestHeat = sdColdContext.heatSources
-        .map(hs => ({ hs, d: Math.hypot(cx - hs.x, cy - hs.y) }))
-        .sort((a, b) => a.d - b.d)[0];
-      if (nearestHeat) {
-        this.patrolPipeId = null;
-        targetX = nearestHeat.hs.x;
-        targetY = nearestHeat.hs.y + 12;
+    } else {
+      // Hysteresis for lantern warming: start warming below 42% and keep warming until 92% (don't ping-pong!)
+      if (!sdColdContext?.isSnowValley || this.coldImmune || sdColdContext.heatSources.length === 0 || this.warmth >= 92) {
+        this.isWarmingAtLantern = false;
+        this.activeHeatSourceId = null;
+      } else if (this.warmth < 42) {
+        this.isWarmingAtLantern = true;
       }
-    } else if (wantsShelter) {
+
+      if (
+        this.isWarmingAtLantern &&
+        sdColdContext?.isSnowValley &&
+        sdColdContext.heatSources.length > 0 &&
+        (!nearestLiz || nearestLiz.dist > 220)
+      ) {
+        // Prefer staying on current lantern until warm >= 92%
+        const lockedHeat = this.activeHeatSourceId
+          ? sdColdContext.heatSources.find(hs => hs.id === this.activeHeatSourceId)
+          : undefined;
+        const chosenHeat = lockedHeat
+          ? { hs: lockedHeat, d: Math.hypot(cx - lockedHeat.x, cy - lockedHeat.y) }
+          : sdColdContext.heatSources
+              .map(hs => ({ hs, d: Math.hypot(cx - hs.x, cy - hs.y) }))
+              .sort((a, b) => a.d - b.d)[0];
+
+        if (chosenHeat) {
+          this.activeHeatSourceId = chosenHeat.hs.id;
+          this.patrolPipeId = null;
+          const cozyDist = Math.min(72, (chosenHeat.hs.radius ?? 185) * 0.42);
+          if (this.isGrounded && chosenHeat.d <= cozyDist && Math.abs(cx - chosenHeat.hs.x) <= 58) {
+            // Already standing comfortably inside the lantern's warm core — hold steady and warm up!
+            this.activeWaypoint = null;
+            return { left: false, right: false, up: false, down: false, jump: false, grab: false, throwItem: false, eat: false };
+          }
+          targetX = chosenHeat.hs.x;
+          targetY = chosenHeat.hs.y + 18;
+        }
+      } else if (wantsShelter) {
       // Priority 2 (when fed or cycle ending/raining): Return room-by-room to nearest Shelter!
       const shelterPipeInRoom = env.transitPipes.find(
         p => (p.isShelterPipe || p.targetLocationId?.startsWith('shelter-')) && !p.isDenPipe
@@ -1432,6 +1461,7 @@ export class AiSlugcat {
         }
         targetX = this.patrolTargetX;
         targetY = this.patrolTargetY;
+      }
       }
     }
 

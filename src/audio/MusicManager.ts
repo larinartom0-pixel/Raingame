@@ -6,13 +6,13 @@ import initialMusicManifest, { type DiscoveredTrackManifestItem } from 'virtual:
 import { getGameSettings } from '../settings';
 import { parseAudioMetadata, prettifyAudioFilename, type ParsedAudioMetadata } from './id3Parser';
 
-export type MusicCategory = 'menu' | 'game' | 'battle' | 'none';
+export type MusicCategory = 'menu' | 'game' | 'battle' | 'cold' | 'none';
 
 export interface MusicTrackInfo {
   id: string;
   title: string;
   artist: string;
-  category: 'menu' | 'game' | 'battle';
+  category: 'menu' | 'game' | 'battle' | 'cold';
   isLegacy: boolean;
   url: string;
   filename: string;
@@ -230,6 +230,10 @@ class MusicManager {
     const activeNew = this.catalog.filter((t) => t.category === category && !t.isLegacy);
     if (activeNew.length > 0) return activeNew;
     return this.catalog.filter((t) => t.category === category);
+  }
+
+  public hasTracksForCategory(category: MusicCategory): boolean {
+    return this.getTracksForCategory(category).length > 0;
   }
 
   private drawFromShuffleBag(category: MusicCategory, availableUrls: string[]): string {
@@ -606,10 +610,11 @@ class MusicManager {
     this.preloadAllPromise = (async () => {
       await this.refreshCatalog();
 
-      const priorityRank: Record<'menu' | 'game' | 'battle', number> = {
+      const priorityRank: Record<'menu' | 'game' | 'battle' | 'cold', number> = {
         menu: 0,
         game: 1,
         battle: 2,
+        cold: 3,
       };
       // Preload active NEW tracks during startup; legacy archive loads on demand
       const newTracks = this.catalog.filter((t) => !t.isLegacy);

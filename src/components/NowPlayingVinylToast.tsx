@@ -86,7 +86,15 @@ export default function NowPlayingVinylToast() {
   }, []);
 
   const badgeStyle =
-    visibleToast?.category === 'battle'
+    visibleToast?.category === 'cold'
+      ? {
+          text: t(lang, 'catColdShort'),
+          cls: 'text-cyan-200 border-cyan-400/60 bg-cyan-950/70',
+          accent: 'from-cyan-400 via-sky-300 to-blue-400',
+          glow: 'shadow-[0_10px_35px_rgba(34,211,238,0.26)]',
+          barColor: 'bg-cyan-400',
+        }
+      : visibleToast?.category === 'battle'
       ? {
           text: t(lang, 'catBattleShort'),
           cls: 'text-rose-300 border-rose-500/50 bg-rose-950/60',

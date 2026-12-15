@@ -171,6 +171,7 @@ export class PinkLizard {
   public lowHpStunCheckTimer: number = 0;
   public warmth: number = 100;
   public coldImmune: boolean = false;
+  private isWarmingAtLantern: boolean = false;
   public isPossessed: boolean = false;
   private prevPossessedJump: boolean = false;
   private prevPossessedBite: boolean = false;
@@ -626,14 +627,14 @@ export class PinkLizard {
       const lizCy = this.y + this.height / 2;
       let heatGain = 0;
       for (const hs of sdColdContext.heatSources) {
-        const radius = hs.radius ?? 155;
+        const radius = hs.radius ?? 185;
         const dist = Math.hypot(lizCx - hs.x, lizCy - hs.y);
         if (dist <= radius) {
-          const factor = 1 - (dist / radius) * 0.45;
-          heatGain = Math.max(heatGain, (hs.heatRate ?? 4.4) * factor);
+          const factor = 1 - (dist / radius) * 0.32;
+          heatGain = Math.max(heatGain, (hs.heatRate ?? 7.5) * factor);
         }
       }
-      const chill = sdColdContext.ambientChill * (sdColdContext.isShelter ? 0.55 : 1.0);
+      const chill = sdColdContext.ambientChill * (sdColdContext.isShelter ? 0.45 : 1.0);
       this.warmth = Math.max(0, Math.min(100, this.warmth + (heatGain - chill) * delta));
       if (this.warmth <= 0) {
         this.hp = Math.max(0, this.hp - 0.22 * delta);
@@ -1220,20 +1221,27 @@ export class PinkLizard {
             this.lastKnownPreyY = null;
             this.state = 'patrol';
           }
-        } else if (
-          sdColdContext?.isSnowValley &&
-          !this.coldImmune &&
-          this.warmth < 42 &&
-          sdColdContext.heatSources.length > 0
-        ) {
-          const nearestHeat = sdColdContext.heatSources
-            .map(hs => ({ hs, d: Math.hypot(lx - hs.x, ly - hs.y) }))
-            .sort((a, b) => a.d - b.d)[0];
-          this.state = 'patrol';
-          this.patrolTargetPipeId = null;
-          targetX = nearestHeat.hs.x;
-          targetY = nearestHeat.hs.y + 16;
         } else {
+          if (!sdColdContext?.isSnowValley || this.coldImmune || sdColdContext.heatSources.length === 0 || this.warmth >= 90) {
+            this.isWarmingAtLantern = false;
+          } else if (this.warmth < 40) {
+            this.isWarmingAtLantern = true;
+          }
+
+          if (this.isWarmingAtLantern && sdColdContext?.isSnowValley && sdColdContext.heatSources.length > 0) {
+            const nearestHeat = sdColdContext.heatSources
+              .map(hs => ({ hs, d: Math.hypot(lx - hs.x, ly - hs.y) }))
+              .sort((a, b) => a.d - b.d)[0];
+            this.state = 'patrol';
+            this.patrolTargetPipeId = null;
+            if (nearestHeat && this.isGrounded && nearestHeat.d <= Math.min(82, (nearestHeat.hs.radius ?? 185) * 0.46) && Math.abs(lx - nearestHeat.hs.x) <= 64) {
+              targetX = lx;
+              targetY = ly;
+            } else if (nearestHeat) {
+              targetX = nearestHeat.hs.x;
+              targetY = nearestHeat.hs.y + 18;
+            }
+          } else {
           if (this.lostPlayerTimer > 0) {
             this.lostPlayerTimer -= delta;
           } else {
@@ -1271,6 +1279,7 @@ export class PinkLizard {
           targetX = this.patrolTargetX;
           targetY = this.patrolTargetY;
           intendedPipeId = this.patrolTargetPipeId;
+          }
         }
       }
     }

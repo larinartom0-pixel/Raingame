@@ -47,8 +47,16 @@ interface OutskirtsLocationProps {
   newYearMode?: NewYearModeType;
 }
 
-export const getRandomCycleSeconds = (): number => {
-  // ~8% chance of very rare 12 minutes (720 seconds)
+export const getRandomCycleSeconds = (region: RegionId = 'SU'): number => {
+  if (region === 'SD') {
+    // ~8% chance of very rare 1000 seconds in Snow Valley (SD)
+    if (Math.random() < 0.08) {
+      return 1000;
+    }
+    // Randomized between 380s and 620s strictly for Snow Valley (SD)
+    return 380 + Math.floor(Math.random() * (620 - 380 + 1));
+  }
+  // Outskirts (SU): ~8% chance of very rare 12 minutes (720 seconds)
   if (Math.random() < 0.08) {
     return 12 * 60;
   }
@@ -511,6 +519,7 @@ export default function OutskirtsLocation({
   const pvpCombatTimerRef = useRef<number>(0);
   const pvpTargetPeerIdRef = useRef<string | null>(null);
   const rainDangerTimerRef = useRef<number>(0);
+  const coldMusicHoldTimerRef = useRef<number>(0);
 
   // Piggyback carrying mechanic
   // "додай кнопку підйома єслі підійти до ігрока який оглушон або який зажав кнопку вниз..."
@@ -687,7 +696,7 @@ export default function OutskirtsLocation({
 
   // Cycle Duration and Countdown: 10 dots around Karma symbol (Infinite in New Year Arena)
   const [cycleTotalDuration, setCycleTotalDuration] = useState<number>(() =>
-    newYearMode !== 'none' ? 999999 : getRandomCycleSeconds()
+    newYearMode !== 'none' ? 999999 : getRandomCycleSeconds(activeRegion)
   );
   const cycleTotalDurationRef = useRef(cycleTotalDuration);
   useEffect(() => {
@@ -1041,6 +1050,17 @@ export default function OutskirtsLocation({
       warmth: 100,
     };
     playerPosRef.current = { x: player.x, y: player.y };
+
+    const isColdThreatMusicActive = (): boolean =>
+      !safariModeRef.current &&
+      newYearModeRef.current === 'none' &&
+      player.state !== 'dead' &&
+      !isHibernatingRef.current &&
+      !cycleEndTriggeredRef.current &&
+      !isExitingRef.current &&
+      !frozenBodyRef.current &&
+      (player.warmth <= 40 || coldMusicHoldTimerRef.current > 0) &&
+      musicManager.hasTracksForCategory('cold');
 
     const isWorldAuthority = (): boolean => !webRTCManager.currentRoomId || webRTCManager.isRoomHost;
     let lizardsInitializedForCycle = false;
@@ -1444,7 +1464,7 @@ export default function OutskirtsLocation({
       lizardsInitializedForCycle = false;
 
       // 2. Start independent cycle timer for the entered region
-      const freshDur = getRandomCycleSeconds();
+      const freshDur = getRandomCycleSeconds(nextRegion);
       cycleTotalDurationRef.current = freshDur;
       cycleSecondsLeftRef.current = freshDur;
       setCycleTotalDuration(freshDur);
@@ -1649,7 +1669,9 @@ export default function OutskirtsLocation({
       pvpCombatTimerRef.current = 0;
       pvpTargetPeerIdRef.current = null;
       rainDangerTimerRef.current = 0;
+      coldMusicHoldTimerRef.current = 0;
 
+      cycleTotalDurationRef.current = nextDurationSeconds;
       cycleSecondsLeftRef.current = nextDurationSeconds;
       setCycleTotalDuration(nextDurationSeconds);
       setCycleSecondsLeft(nextDurationSeconds);
@@ -1818,7 +1840,8 @@ export default function OutskirtsLocation({
       setCycleEndOverlay(overlayState);
       cycleEndOverlayRef.current = overlayState;
 
-      const freshDur = providedNextDuration ?? getRandomCycleSeconds();
+      const savedRegion: RegionId = getRegionByLocationId(savedLoc.id) === 'SD' ? 'SD' : 'SU';
+      const freshDur = providedNextDuration ?? getRandomCycleSeconds(savedRegion);
       if (cycleEndResetTimerRef.current !== null) {
         window.clearTimeout(cycleEndResetTimerRef.current);
       }
@@ -1867,7 +1890,7 @@ export default function OutskirtsLocation({
       } else {
         lizardCombatTimerRef.current = 60.0;
       }
-      if (!isExitingRef.current && !isHibernatingRef.current && !cycleEndTriggeredRef.current) {
+      if (!isExitingRef.current && !isHibernatingRef.current && !cycleEndTriggeredRef.current && !isColdThreatMusicActive()) {
         musicManager.playCategory('battle');
       }
     };
@@ -2769,7 +2792,9 @@ export default function OutskirtsLocation({
       applyHit(player, hit.weaponType, hit.damage, hit.stunDuration, roundToOneDecimal(hit.stunDuration * 0.45));
       pvpCombatTimerRef.current = 60.0;
       pvpTargetPeerIdRef.current = hit.attackerId;
-      musicManager.playCategory('battle');
+      if (!isColdThreatMusicActive()) {
+        musicManager.playCategory('battle');
+      }
     });
 
     // P2P DataChannel packet dispatcher
@@ -3327,10 +3352,10 @@ export default function OutskirtsLocation({
     let gateWarnCooldown = 0;
 
     const computeSdColdFactor = () => {
-      const dur = Math.max(1, cycleTotalDuration);
+      const dur = Math.max(1, cycleTotalDurationRef.current);
       const cycElapsedFrac = Math.min(1, Math.max(0, (dur - cycleSecondsLeftRef.current) / dur));
-      const overtimeBoost = cycleSecondsLeftRef.current <= 0 ? (1.8 + localStormSeconds * 0.14) : 0;
-      const ambientChill = 1.25 + cycElapsedFrac * 3.45 + overtimeBoost;
+      const overtimeBoost = cycleSecondsLeftRef.current <= 0 ? (1.1 + localStormSeconds * 0.085) : 0;
+      const ambientChill = 0.65 + cycElapsedFrac * 1.75 + overtimeBoost;
       return { cycElapsedFrac, ambientChill };
     };
 
@@ -3880,7 +3905,7 @@ export default function OutskirtsLocation({
         singleplayerDeathTimer += delta;
         if (singleplayerDeathTimer >= 1.4) {
           singleplayerDeathTimer = 0;
-          runCycleEndFlow('death', getRandomCycleSeconds(), [], [webRTCManager.localPlayerId], 'Слимакокіт загинув у цьому циклі.');
+          runCycleEndFlow('death', undefined, [], [webRTCManager.localPlayerId], 'Слимакокіт загинув у цьому циклі.');
         }
       } else {
         singleplayerDeathTimer = 0;
@@ -3911,7 +3936,7 @@ export default function OutskirtsLocation({
           mpAllDeadTimer += delta;
           if (mpAllDeadTimer >= 1.5) {
             mpAllDeadTimer = 0;
-            const nextDur = getRandomCycleSeconds();
+            const nextDur = getRandomCycleSeconds(activeRegionRef.current === 'SD' ? 'SD' : 'SU');
             webRTCManager.broadcastPacket({
               type: 'CYCLE_ENDED',
               hostId: webRTCManager.localPlayerId,
@@ -3928,7 +3953,7 @@ export default function OutskirtsLocation({
           mpAllSleepTimer += delta;
           if (mpAllSleepTimer >= 0.7) {
             mpAllSleepTimer = 0;
-            const nextDur = getRandomCycleSeconds();
+            const nextDur = getRandomCycleSeconds(activeRegionRef.current === 'SD' ? 'SD' : 'SU');
             webRTCManager.broadcastPacket({
               type: 'CYCLE_ENDED',
               hostId: webRTCManager.localPlayerId,
@@ -4982,8 +5007,12 @@ export default function OutskirtsLocation({
       musicCheckTimer += delta;
       if (musicCheckTimer > 0.3 && !isExitingRef.current) {
         musicCheckTimer = 0;
-        const inCombat = (lizardCombatTimerRef.current > 0) || (pvpCombatTimerRef.current > 0) || (rainDangerTimerRef.current > 0);
-        musicManager.playCategory(inCombat ? 'battle' : 'game');
+        if (isColdThreatMusicActive()) {
+          musicManager.playCategory('cold');
+        } else {
+          const inCombat = (lizardCombatTimerRef.current > 0) || (pvpCombatTimerRef.current > 0) || (rainDangerTimerRef.current > 0);
+          musicManager.playCategory(inCombat ? 'battle' : 'game');
+        }
       }
 
       // ---------------- Player Physics Updates ----------------
@@ -4993,17 +5022,17 @@ export default function OutskirtsLocation({
       if (!safariModeRef.current && newYearModeRef.current === 'none') {
         if (activeLoc.region === 'SD' && player.state !== 'dead' && !frozenBodyRef.current) {
           const { ambientChill } = computeSdColdFactor();
-          const shelterMult = isPhysicallySafeInShelter ? 0.55 : 1.0;
+          const shelterMult = isPhysicallySafeInShelter ? 0.45 : 1.0;
           const chill = ambientChill * shelterMult;
           const pcx = player.x + player.width / 2;
           const pcy = player.y + player.height / 2;
           let heatGain = 0;
           for (const hs of activeEnv.heatSources) {
-            const radius = hs.radius ?? 155;
+            const radius = hs.radius ?? 185;
             const dist = Math.hypot(pcx - hs.x, pcy - hs.y);
             if (dist <= radius) {
-              const factor = 1 - (dist / radius) * 0.45;
-              heatGain = Math.max(heatGain, (hs.heatRate ?? 4.4) * factor);
+              const factor = 1 - (dist / radius) * 0.32;
+              heatGain = Math.max(heatGain, (hs.heatRate ?? 7.5) * factor);
             }
           }
           player.warmth = Math.max(0, Math.min(100, player.warmth + (heatGain - chill) * delta));
@@ -5022,6 +5051,28 @@ export default function OutskirtsLocation({
         } else {
           player.warmth = Math.min(100, player.warmth + 14 * delta);
         }
+
+        // Cold threat music (Music/new/im_cold_help): starts at <= 40% warmth and keeps overriding all songs for 30s once > 40%
+        if (
+          player.state !== 'dead' &&
+          !isHibernatingRef.current &&
+          !cycleEndTriggeredRef.current &&
+          !frozenBodyRef.current
+        ) {
+          if (player.warmth <= 40) {
+            coldMusicHoldTimerRef.current = 30.0;
+          } else if (coldMusicHoldTimerRef.current > 0) {
+            coldMusicHoldTimerRef.current = Math.max(0, coldMusicHoldTimerRef.current - delta);
+          }
+        } else {
+          coldMusicHoldTimerRef.current = 0;
+        }
+
+        if (isColdThreatMusicActive() && musicManager.getCurrentCategory() !== 'cold') {
+          musicManager.playCategory('cold');
+        }
+      } else {
+        coldMusicHoldTimerRef.current = 0;
       }
 
       // Lethal Downpour (Outskirts SU) OR Freezing Blizzard Overtime (Snow Valley SD) upon cycle expiry
@@ -5038,7 +5089,8 @@ export default function OutskirtsLocation({
         if (safariModeRef.current) {
           if (localStormSeconds >= 32.0) {
             localStormSeconds = 0;
-            const nextDur = getRandomCycleSeconds();
+            const nextDur = getRandomCycleSeconds(activeRegionRef.current === 'SD' ? 'SD' : 'SU');
+            cycleTotalDurationRef.current = nextDur;
             cycleSecondsLeftRef.current = nextDur;
             setCycleTotalDuration(nextDur);
             setCycleSecondsLeft(nextDur);
@@ -5072,7 +5124,7 @@ export default function OutskirtsLocation({
           }
           const dps = inBreachedShelter ? (1.0 / 18.0) : (1.0 / 60.0);
           player.hp = Math.max(0, player.hp - dps * delta);
-          if (rainDangerTimerRef.current < 10) {
+          if (rainDangerTimerRef.current < 10 && !isColdThreatMusicActive()) {
             musicManager.playCategory('battle');
           }
           rainDangerTimerRef.current = 60.0;
@@ -6234,7 +6286,9 @@ export default function OutskirtsLocation({
                 );
                 pvpCombatTimerRef.current = 60.0;
                 pvpTargetPeerIdRef.current = rp.id;
-                musicManager.playCategory('battle');
+                if (!isColdThreatMusicActive()) {
+                  musicManager.playCategory('battle');
+                }
                 if (item.type === 'snowball') {
                   soundEngine.playHit('snowball');
                   nyPendingPeerHit.set(rp.id, performance.now());
@@ -9294,7 +9348,7 @@ export default function OutskirtsLocation({
     soundEngine.playShelterDoor();
     triggerCycleEndFlowRef.current?.(
       'hibernation',
-      getRandomCycleSeconds(),
+      undefined,
       [webRTCManager.localPlayerId],
       []
     );
@@ -9430,6 +9484,7 @@ export default function OutskirtsLocation({
           <button
             onClick={() => {
               isExitingRef.current = true;
+              coldMusicHoldTimerRef.current = 0;
               musicManager.playCategory('menu');
               webRTCManager.disconnect();
               onBack();

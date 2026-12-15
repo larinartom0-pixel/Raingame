@@ -11,6 +11,7 @@ const MUSIC_CATEGORY_FOLDERS = [
   {folder: 'new/in_menu', category: 'menu' as const, isLegacy: false},
   {folder: 'new/in_game', category: 'game' as const, isLegacy: false},
   {folder: 'new/in_battle', category: 'battle' as const, isLegacy: false},
+  {folder: 'new/im_cold_help', category: 'cold' as const, isLegacy: false},
   {folder: 'Main_menu', category: 'menu' as const, isLegacy: true},
   {folder: 'In_game', category: 'game' as const, isLegacy: true},
   {folder: 'In_battle', category: 'battle' as const, isLegacy: true},
@@ -18,7 +19,7 @@ const MUSIC_CATEGORY_FOLDERS = [
 
 interface DiscoveredTrackNode {
   id: string;
-  category: 'menu' | 'game' | 'battle';
+  category: 'menu' | 'game' | 'battle' | 'cold';
   isLegacy: boolean;
   filename: string;
   relativeUrl: string;

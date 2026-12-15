@@ -1609,7 +1609,7 @@ export const GATE_SU_SD_LOCATION: CustomLocationData = {
     }
   ],
   heatSources: [
-    { id: 'gate-lantern-east', x: 745, y: 392, mount: 'hanging', radius: 165, heatRate: 4.4 }
+    { id: 'gate-lantern-east', x: 745, y: 392, mount: 'hanging', radius: 190, heatRate: 7.4 }
   ],
   items: [
     { id: 'gate-spear-w', type: 'spear', x: 200, y: 460 },
@@ -1700,8 +1700,8 @@ export const SD_ENTRY_LOCATION: CustomLocationData = {
     }
   ],
   heatSources: [
-    { id: 'sd-e-lan-1', x: 570, y: 615, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-e-lan-2', x: 1210, y: 605, mount: 'post', radius: 165, heatRate: 4.5 }
+    { id: 'sd-e-lan-1', x: 570, y: 615, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-e-lan-2', x: 1210, y: 605, mount: 'post', radius: 190, heatRate: 7.5 }
   ],
   items: [
     { id: 'sd-e-spear-1', type: 'spear', x: 490, y: 645 },
@@ -1817,10 +1817,10 @@ export const SD_PLAINS_WEST_LOCATION: CustomLocationData = {
     }
   ],
   heatSources: [
-    { id: 'sd-pw-lan-1', x: 580, y: 680, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-pw-lan-2', x: 1370, y: 670, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-pw-lan-3', x: 1700, y: 415, mount: 'post', radius: 160, heatRate: 4.4 },
-    { id: 'sd-pw-lan-4', x: 2210, y: 675, mount: 'post', radius: 165, heatRate: 4.5 }
+    { id: 'sd-pw-lan-1', x: 580, y: 680, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-pw-lan-2', x: 1370, y: 670, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-pw-lan-3', x: 1700, y: 415, mount: 'post', radius: 185, heatRate: 7.4 },
+    { id: 'sd-pw-lan-4', x: 2210, y: 675, mount: 'post', radius: 190, heatRate: 7.5 }
   ],
   items: [
     { id: 'sd-pw-spear-1', type: 'spear', x: 540, y: 710 },
@@ -1900,8 +1900,8 @@ export const SD_FROST_BASIN_LOCATION: CustomLocationData = {
     }
   ],
   heatSources: [
-    { id: 'sd-fb-lan-1', x: 910, y: 610, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-fb-lan-2', x: 1300, y: 360, mount: 'post', radius: 155, heatRate: 4.4 }
+    { id: 'sd-fb-lan-1', x: 910, y: 610, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-fb-lan-2', x: 1300, y: 360, mount: 'post', radius: 180, heatRate: 7.4 }
   ],
   items: [
     { id: 'sd-fb-spear-1', type: 'spear', x: 520, y: 420 },
@@ -2026,10 +2026,10 @@ export const SD_HIGH_PEAKS_LOCATION: CustomLocationData = {
     }
   ],
   heatSources: [
-    { id: 'sd-hp-lan-1', x: 890, y: 1345, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-hp-lan-2', x: 1100, y: 960, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-hp-lan-3', x: 760, y: 570, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-hp-lan-4', x: 960, y: 190, mount: 'post', radius: 170, heatRate: 4.6 }
+    { id: 'sd-hp-lan-1', x: 890, y: 1345, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-hp-lan-2', x: 1100, y: 960, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-hp-lan-3', x: 760, y: 570, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-hp-lan-4', x: 960, y: 190, mount: 'post', radius: 195, heatRate: 7.8 }
   ],
   items: [
     { id: 'sd-hp-spear-1', type: 'spear', x: 480, y: 990 },
@@ -2111,9 +2111,9 @@ export const SD_HILLS_CENTER_LOCATION: CustomLocationData = {
     }
   ],
   heatSources: [
-    { id: 'sd-hc-lan-1', x: 540, y: 650, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-hc-lan-2', x: 1410, y: 635, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-hc-lan-3', x: 1890, y: 460, mount: 'post', radius: 160, heatRate: 4.4 }
+    { id: 'sd-hc-lan-1', x: 540, y: 650, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-hc-lan-2', x: 1410, y: 635, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-hc-lan-3', x: 1890, y: 460, mount: 'post', radius: 185, heatRate: 7.4 }
   ],
   items: [
     { id: 'sd-hc-spear-1', type: 'spear', x: 950, y: 460 },
@@ -2230,11 +2230,11 @@ export const SD_GREAT_GLACIER_LOCATION: CustomLocationData = {
     }
   ],
   heatSources: [
-    { id: 'sd-gg-lan-1', x: 750, y: 1020, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-gg-lan-2', x: 1860, y: 1010, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-gg-lan-3', x: 1760, y: 530, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-gg-lan-4', x: 2930, y: 1075, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-gg-lan-5', x: 3250, y: 490, mount: 'post', radius: 160, heatRate: 4.5 }
+    { id: 'sd-gg-lan-1', x: 750, y: 1020, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-gg-lan-2', x: 1860, y: 1010, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-gg-lan-3', x: 1760, y: 530, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-gg-lan-4', x: 2930, y: 1075, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-gg-lan-5', x: 3250, y: 490, mount: 'post', radius: 185, heatRate: 7.6 }
   ],
   items: [
     { id: 'sd-gg-spear-1', type: 'spear', x: 840, y: 720 },
@@ -2299,8 +2299,8 @@ export const SD_EAST_OVERLOOK_LOCATION: CustomLocationData = {
     }
   ],
   heatSources: [
-    { id: 'sd-eo-lan-1', x: 310, y: 320, mount: 'post', radius: 165, heatRate: 4.5 },
-    { id: 'sd-eo-lan-2', x: 990, y: 845, mount: 'post', radius: 165, heatRate: 4.5 }
+    { id: 'sd-eo-lan-1', x: 310, y: 320, mount: 'post', radius: 190, heatRate: 7.5 },
+    { id: 'sd-eo-lan-2', x: 990, y: 845, mount: 'post', radius: 190, heatRate: 7.5 }
   ],
   items: [
     { id: 'sd-eo-spear-1', type: 'spear', x: 860, y: 580 },
@@ -2326,7 +2326,7 @@ function makeSdShelterLocation(cfg: {
     region: 'SD',
     snowSurfaceStyle: true,
     heatSources: [
-      { id: `${cfg.id}-lantern`, x: 290, y: 215, mount: 'hanging', radius: 220, heatRate: 4.5 }
+      { id: `${cfg.id}-lantern`, x: 290, y: 215, mount: 'hanging', radius: 240, heatRate: 8.5 }
     ]
   };
 }
@@ -2381,7 +2381,7 @@ function makeSdLizardDenLocation(cfg: {
     region: 'SD',
     snowSurfaceStyle: true,
     heatSources: [
-      { id: `${cfg.id}-lantern`, x: 430, y: 180, mount: 'hanging', radius: 190, heatRate: 4.4 }
+      { id: `${cfg.id}-lantern`, x: 430, y: 180, mount: 'hanging', radius: 215, heatRate: 7.5 }
     ]
   };
 }

@@ -155,10 +155,11 @@ export default function SettingsModal({
     { id: 'legacy_music', label: t(lang, 'tabLegacyMusic'), icon: <Archive className="w-3.5 h-3.5 shrink-0" /> },
   ];
 
-  const categories: Array<{ id: 'menu' | 'game' | 'battle'; title: string; badgeClass: string }> = [
+  const categories: Array<{ id: 'menu' | 'game' | 'battle' | 'cold'; title: string; badgeClass: string }> = [
     { id: 'menu', title: t(lang, 'catMenu'), badgeClass: 'text-amber-300 border-amber-700/60 bg-amber-950/40' },
     { id: 'game', title: t(lang, 'catGame'), badgeClass: 'text-emerald-300 border-emerald-700/60 bg-emerald-950/40' },
     { id: 'battle', title: t(lang, 'catBattle'), badgeClass: 'text-rose-300 border-rose-700/60 bg-rose-950/40' },
+    { id: 'cold', title: t(lang, 'catCold'), badgeClass: 'text-cyan-300 border-cyan-700/60 bg-cyan-950/40' },
   ];
 
   const keybindLabels = KEYBIND_LABELS_I18N[lang];
