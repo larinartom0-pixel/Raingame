@@ -4,13 +4,15 @@ UNIVERSAL MULTI-GAME WebRTC P2P & STORAGE SERVER (v2.2.0) | https://larinarten.p
 - Send ?gameId=<slug> on GET/POST/DELETE and "gameId":"<slug>" in POST JSON (isolated per game).
 - P2P: GET /api/status, GET/POST /api/rooms, POST /api/rooms/<rid>/join|leave|heartbeat|signal/send, GET /api/rooms/<rid>/signal/poll/<pid>. ICE: stun:stun.l.google.com:19302, stun1.l.google.com:19302, stun.cloudflare.com:3478. Joining peer sends offers; others answer.
 - FILES (.json/.txt <=512KB, <=100/game, <=50MB global): GET /api/files?gameId=<id> | GET/POST /api/files/read | GET/DELETE /api/files/<f> | POST /api/files/write {gameId,fileName,content,mode?:"overwrite"|"append",maxItems?,asArray?} | POST /api/files/delete {gameId,fileName}
-- Optional config: auto-created server_config.json next to app.py (env vars NOT_ALLOWED_FILE_GAMES, NOT_ALLOWED_ROOM_GAMES, NOT_ALLOWED_ORIGINS, STORAGE_TOKEN, ADMIN_TOKEN override file values).
+- Optional config: auto-created server_config.json next to flask_app.py (env vars NOT_ALLOWED_FILE_GAMES, NOT_ALLOWED_ROOM_GAMES, NOT_ALLOWED_ORIGINS, STORAGE_TOKEN, ADMIN_TOKEN override file values).
+- AI integration guide: auto-created AI_INSTRUCTIONS.md next to flask_app.py (share this file with AI assistants instead of server source code).
 """
 import os,re,json,time,hmac,secrets,threading
 from flask import Flask,request,jsonify
 
 BASE_DIR=os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH=os.path.join(BASE_DIR,'server_config.json')
+AI_DOC_PATH=os.path.join(BASE_DIR,'AI_INSTRUCTIONS.md')
 DEFAULT_CONFIG={
  "_info":{
   "NOT_ALLOWED_FILE_GAMES":"Чорний список ігор (gameId), яким ЗАБОРОНЕНО зберігати/читати файли у /api/files/*. Порожній [] = дозволено всім.",
@@ -25,6 +27,300 @@ DEFAULT_CONFIG={
  "STORAGE_TOKEN":"",
  "ADMIN_TOKEN":""
 }
+
+AI_INSTRUCTIONS_TEXT=r"""# Universal Multi-Game WebRTC P2P & Storage Server — Client API Specification (v2.2.0)
+
+Base URL: https://larinarten.pythonanywhere.com
+
+IMPORTANT FOR AI ASSISTANTS:
+- Do NOT ask to modify, rewrite, or inspect the server source code. Build strictly client-side code against this API.
+- All endpoints return JSON and use UTF-8.
+- Always pass a unique gameId slug for the current game (lowercase letters, digits, ".", "_", "-"; max 64 chars; no ".."; alias: appId). If omitted, the server defaults to "default".
+- Send gameId as a query parameter on GET/DELETE/POST requests (?gameId=my-game) and inside the JSON body on POST requests ("gameId": "my-game").
+- Send Content-Type: application/json on POST requests with a JSON body.
+- Maximum HTTP request body size: 1 MB.
+
+---
+
+## 1. Security, CORS & Optional Auth Headers
+
+- CORS is enabled automatically for allowed origins (Access-Control-Allow-Origin: *).
+- If an origin is placed in the server's blocklist, the server returns HTTP 403 with errorCode "ORIGIN_BLOCKED" and omits CORS headers.
+- If a gameId is placed in the server's file or room blocklist, affected endpoints return HTTP 403 with errorCode "GAME_NOT_ALLOWED".
+- Optional headers (only required if the server owner enabled them):
+  - X-Storage-Token: <token> (or Authorization: Bearer <token>) for /api/files/* endpoints. If missing/wrong when enabled -> 401 UNAUTHORIZED.
+  - X-Admin-Token: <token> (or Authorization: Bearer <token>) for admin-only views (/api/rooms?all=1 and extended stats on / and /api/status).
+- Never hardcode admin or storage secrets inside a public client bundle.
+
+---
+
+## 2. Health & Status Endpoints
+
+### GET /
+Basic health check.
+Response 200:
+{ "status": "online", "service": "Universal Multi-Game WebRTC & Storage Server", "version": "2.2.0" }
+(When valid X-Admin-Token is sent, also includes "active_rooms" and "active_games".)
+
+### GET /api/status?gameId=<slug>
+Checks server availability and room count for a game.
+Response 200:
+{ "online": true, "gameId": "my-game", "serverTime": 1735740000000, "roomsCount": 2 }
+(If gameId is omitted, "gameId" is null and "roomsCount" is omitted. Admin token adds "totalRoomsCount" and "activeGamesCount".)
+
+---
+
+## 3. P2P Rooms & WebRTC Signaling
+
+Players in a room connect directly peer-to-peer via WebRTC DataChannels. This server only handles room discovery and SDP/ICE signaling.
+
+### Recommended STUN/ICE Servers
+- stun:stun.l.google.com:19302
+- stun:stun1.l.google.com:19302
+- stun:stun.cloudflare.com:3478
+
+### Recommended WebRTC Mesh Connection Flow
+1. Create a room (POST /api/rooms) OR fetch list (GET /api/rooms?gameId=<slug>) and join one (POST /api/rooms/<rid>/join).
+2. In the join response, inspect "peers" (all other currently active players in the room).
+3. Rule to avoid glare:
+   - The JOINING peer creates an RTCPeerConnection for each peer in "peers", creates an RTCDataChannel, creates an SDP offer, sets local description, and sends it via signal/send with type: "offer".
+   - EXISTING peers poll signal/poll/<myPlayerId>, receive the "offer", create an RTCPeerConnection (listening for ondatachannel), set remote description, create an SDP answer, set local description, and send it back with type: "answer".
+   - Both sides send ICE candidates as they arrive with type: "ice" (or "candidate") and apply incoming candidates with addIceCandidate.
+4. Keepalive:
+   - Poll GET /api/rooms/<rid>/signal/poll/<myPlayerId>?gameId=<slug> every 1-1.5 seconds while connecting or in a lobby (polling also refreshes player lastSeen).
+   - Send POST /api/rooms/<rid>/heartbeat every 15-20 seconds while connected (especially if you stop polling).
+5. Cleanup:
+   - On exit/tab close, call POST /api/rooms/<rid>/leave (use keepalive: true or navigator.sendBeacon so it succeeds on unload).
+   - Players inactive for >60 seconds are automatically removed (host transfers to the next remaining player).
+   - Empty rooms older than 90 seconds are deleted automatically.
+   - Unread signals expire after 90 seconds.
+
+### Limits for Rooms & Signaling
+- Max rooms total across server: 100
+- Max rooms per gameId: 30
+- Max players per room: 1 to 64 (default 12)
+- Max metadata (meta / playerMeta) size: 2 KB JSON UTF-8 each
+- Max signal payload size: 16 KB JSON UTF-8
+- Max queued signals per peer: 50
+- Max queued signals globally: 2000
+- Rate limits per IP: room create 15/min, room join 30/min, signal send 180/min
+
+### Room Object Format
+{
+  "id": "ROOM-A1B2C3",
+  "gameId": "my-game",
+  "name": "My Lobby",
+  "hostId": "player-1",
+  "hostName": "Alice",
+  "version": "1.0.0",
+  "playerCount": 1,
+  "maxPlayers": 12,
+  "cycleDurationSeconds": 300,
+  "cycleRemainingSeconds": 284,
+  "createdAt": 1735740000000,
+  "friendlyFire": true,
+  "meta": {}
+}
+
+### GET /api/rooms?gameId=<slug>
+Lists active rooms for the given gameId.
+Response 200: Array of Room objects.
+Note: ?all=1 or ?gameId=* requires X-Admin-Token (otherwise 403 FORBIDDEN).
+
+### POST /api/rooms
+Creates a new room and adds the host as its first player.
+Body JSON:
+{
+  "gameId": "my-game",
+  "id": "OPTIONAL-CUSTOM-ID",       // optional; regex ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$, no ".."
+  "name": "Room Display Name",      // optional; max 120 chars
+  "hostId": "player-1",             // max 80 chars
+  "hostName": "Alice",              // max 64 chars
+  "version": "1.0.0",               // optional semver string (leading "v" stripped)
+  "cycleDurationSeconds": 300,      // optional int 0..86400 (0 disables countdown)
+  "maxPlayers": 12,                 // optional int 1..64
+  "friendlyFire": true,             // optional bool
+  "meta": {},                       // optional object, <= 2 KB
+  "playerMeta": {}                  // optional host player object, <= 2 KB
+}
+Response 201: { "success": true, "room": { ...Room } }
+Errors: 400 INVALID_ROOM_ID, 403 GAME_NOT_ALLOWED, 409 ROOM_EXISTS (if custom id already exists — pick a new id or retry), 413 METADATA_TOO_LARGE, 429 ROOM_LIMIT_REACHED / GAME_ROOM_LIMIT_REACHED / RATE_LIMITED, 503 ROOM_ID_EXHAUSTED.
+
+### POST /api/rooms/<rid>/join
+Joins an existing room.
+Body JSON:
+{
+  "gameId": "my-game",
+  "playerId": "player-2",           // required non-empty string, max 80 chars
+  "playerName": "Bob",              // optional, max 64 chars
+  "playerMeta": {},                 // optional object, <= 2 KB (alias: "meta")
+  "clientVersion": "1.0.0"          // optional; if lower than room version -> 426 VERSION_OUTDATED
+}
+Response 200:
+{
+  "success": true,
+  "gameId": "my-game",
+  "roomId": "ROOM-A1B2C3",
+  "roomName": "My Lobby",
+  "roomVersion": "1.0.0",
+  "hostId": "player-1",
+  "meta": {},
+  "cycleRemainingSeconds": 250,
+  "peers": [
+    { "id": "player-1", "name": "Alice", "meta": {} }
+  ]
+}
+Errors: 400 MISSING_PLAYER_ID, 403 GAME_NOT_ALLOWED / ROOM_FULL, 404 ROOM_NOT_FOUND, 413 METADATA_TOO_LARGE, 426 VERSION_OUTDATED (includes "requiredVersion"), 429 RATE_LIMITED.
+
+### POST /api/rooms/<rid>/leave
+Leaves a room and clears pending signals for the player. If the host leaves, hostId migrates to the next remaining player.
+Body JSON: { "gameId": "my-game", "playerId": "player-2" } (playerId also accepted as query param).
+Response 200: { "success": true }
+
+### POST /api/rooms/<rid>/heartbeat
+Refreshes a player's lastSeen timestamp so they are not timed out after 60 seconds.
+Body JSON: { "gameId": "my-game", "playerId": "player-2" }
+Response 200: { "status": "ok" }
+Response 404: { "status": "not_in_room" }
+
+### POST /api/rooms/<rid>/signal/send
+Queues a signaling message (offer, answer, ice, etc.) for another player in the SAME room.
+Body JSON:
+{
+  "gameId": "my-game",
+  "senderId": "player-2",           // must currently be in the room, max 80 chars
+  "targetId": "player-1",           // must currently be in the room, max 80 chars
+  "type": "offer",                  // non-empty string, max 32 chars (e.g. "offer", "answer", "ice")
+  "payload": { "type": "offer", "sdp": "..." }  // any JSON-serializable non-null value, <= 16 KB
+}
+Response 200: { "success": true }
+Errors: 400 INVALID_SIGNAL, 403 GAME_NOT_ALLOWED / NOT_IN_ROOM, 404 ROOM_NOT_FOUND / TARGET_NOT_IN_ROOM, 413 PAYLOAD_TOO_LARGE, 429 SIGNAL_QUEUE_FULL / SIGNAL_QUOTA_EXCEEDED / RATE_LIMITED.
+
+### GET /api/rooms/<rid>/signal/poll/<pid>?gameId=<slug>
+Fetches and clears all queued signaling messages for player <pid>. Also refreshes lastSeen.
+Response 200:
+[
+  { "senderId": "player-2", "type": "offer", "payload": { ... }, "timestamp": 1735740001.23 }
+]
+(Returns [] if room/player is not found or queue is empty.)
+
+---
+
+## 4. Persistent File Storage (.json / .txt)
+
+Each gameId has its own isolated directory. Internal server files (config and instructions) are stored outside game data and cannot be accessed through these endpoints.
+
+### Rules & Limits
+- Allowed extensions: .json and .txt ONLY (case-insensitive).
+- Allowed filename regex: ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}\\.(json|txt)$ (no slashes, no "..", must start with alphanumeric).
+- Max file size: 512 KB (UTF-8 encoded).
+- Max files per gameId: 100.
+- Max total storage across all games: 50 MB.
+- Rate limits per IP: file write 60/min, file delete 30/min.
+- Field aliases accepted on requests: fileName / file / name.
+
+### GET /api/files?gameId=<slug>
+Lists all stored files for the game.
+Response 200:
+{
+  "gameId": "my-game",
+  "files": [
+    { "fileName": "leaderboard.json", "ext": "json", "size": 412, "updatedAt": 1735740000000 }
+  ]
+}
+
+### POST /api/files/write
+Creates, overwrites, or appends to a .json or .txt file.
+Body JSON:
+{
+  "gameId": "my-game",
+  "fileName": "leaderboard.json",
+  "content": { "name": "Bob", "score": 100 },  // object, array, primitive, or string
+  "mode": "overwrite",                          // "overwrite" (default) or "append"
+  "maxItems": 1000,                             // optional int 1..5000 (keeps newest N items on JSON array append)
+  "asArray": false                              // optional bool; if true and mode="append" on a new file with a dict, wraps it in [dict]
+}
+Behavior of mode="append":
+- .json existing array + array/item -> extends array and trims to last maxItems entries.
+- .json existing dict + dict -> shallow dict.update() merge.
+- .json existing type mismatch (e.g. array vs dict) -> 409 APPEND_CONFLICT.
+- .json new file + non-collection (or dict with asArray: true) -> creates [content].
+- .txt existing file -> appends with a newline separator if needed.
+Response: 201 (new file) or 200 (updated existing file):
+{ "success": true, "gameId": "my-game", "fileName": "leaderboard.json", "ext": "json", "mode": "overwrite", "size": 52 }
+Errors: 400 INVALID_MODE / INVALID_FILENAME / MISSING_CONTENT / INVALID_JSON, 401 UNAUTHORIZED, 403 GAME_NOT_ALLOWED / FILE_LIMIT, 409 APPEND_CONFLICT, 413 FILE_TOO_LARGE / DISK_QUOTA_EXCEEDED, 429 RATE_LIMITED.
+
+### GET /api/files/read?gameId=<slug>&fileName=<file>
+### POST /api/files/read  (Body JSON: { "gameId": "my-game", "fileName": "<file>" })
+### GET /api/files/<file_name>?gameId=<slug>
+Reads a file. For valid .json files, "content" is returned parsed as JSON; for .txt files, as a string.
+Response 200:
+{
+  "success": true,
+  "gameId": "my-game",
+  "fileName": "leaderboard.json",
+  "ext": "json",
+  "size": 52,
+  "updatedAt": 1735740000000,
+  "content": [ ... ]
+}
+Errors: 400 INVALID_FILENAME, 401 UNAUTHORIZED, 403 GAME_NOT_ALLOWED, 404 FILE_NOT_FOUND.
+
+### DELETE /api/files/<file_name>?gameId=<slug>
+### POST /api/files/delete  (Body JSON: { "gameId": "my-game", "fileName": "<file>" })
+Deletes a file.
+Response 200: { "success": true, "gameId": "my-game", "deleted": "leaderboard.json" }
+Errors: 400 INVALID_FILENAME, 401 UNAUTHORIZED, 403 GAME_NOT_ALLOWED, 404 FILE_NOT_FOUND, 429 RATE_LIMITED.
+
+---
+
+## 5. Error Format & Quick Reference
+
+All errors return JSON:
+{ "error": "Human-readable message", "errorCode": "MACHINE_CODE" }
+
+Common errorCode values:
+- ORIGIN_BLOCKED (403) — request Origin is blocked by server config
+- GAME_NOT_ALLOWED (403) — gameId is blocked for rooms or files
+- UNAUTHORIZED (401) — missing or invalid X-Storage-Token
+- FORBIDDEN (403) — admin token required
+- RATE_LIMITED (429) — too many requests; back off and retry
+- INVALID_ROOM_ID (400), ROOM_EXISTS (409), ROOM_NOT_FOUND (404), ROOM_FULL (403), ROOM_LIMIT_REACHED (429), GAME_ROOM_LIMIT_REACHED (429), ROOM_ID_EXHAUSTED (503)
+- MISSING_PLAYER_ID (400), VERSION_OUTDATED (426, includes requiredVersion)
+- INVALID_SIGNAL (400), NOT_IN_ROOM (403), TARGET_NOT_IN_ROOM (404), PAYLOAD_TOO_LARGE (413), SIGNAL_QUEUE_FULL (429), SIGNAL_QUOTA_EXCEEDED (429)
+- METADATA_TOO_LARGE (413)
+- INVALID_MODE (400), INVALID_FILENAME (400), MISSING_CONTENT (400), INVALID_JSON (400), APPEND_CONFLICT (409), FILE_NOT_FOUND (404), FILE_LIMIT (403), FILE_TOO_LARGE (413), DISK_QUOTA_EXCEEDED (413)
+
+---
+
+## 6. Minimal Client Usage Example (TypeScript / Fetch)
+
+const SERVER = "https://larinarten.pythonanywhere.com";
+const GAME_ID = "my-unique-game";
+
+async function apiPost(path: string, body: Record<string, unknown>) {
+  const res = await fetch(SERVER + path + "?gameId=" + encodeURIComponent(GAME_ID), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ gameId: GAME_ID, ...body }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw Object.assign(new Error(data.error || "Request failed"), { code: data.errorCode, status: res.status });
+  return data;
+}
+
+// Save leaderboard entry (creates JSON array automatically on first write)
+await apiPost("/api/files/write", {
+  fileName: "leaderboard.json",
+  mode: "append",
+  asArray: true,
+  maxItems: 100,
+  content: { name: "Player", score: 1234, ts: Date.now() },
+});
+
+// Read file back
+const lb = await fetch(SERVER + "/api/files/leaderboard.json?gameId=" + encodeURIComponent(GAME_ID)).then(r => r.json());
+"""
 
 def _load_config():
  if not os.path.exists(CONFIG_PATH):
@@ -45,7 +341,16 @@ def _load_config():
   pass
  return dict(DEFAULT_CONFIG)
 
+def _ensure_ai_instructions():
+ if not os.path.exists(AI_DOC_PATH):
+  try:
+   with open(AI_DOC_PATH,'w',encoding='utf-8') as f:
+    f.write(AI_INSTRUCTIONS_TEXT)
+  except OSError:
+   pass
+
 _CFG=_load_config()
+_ensure_ai_instructions()
 
 def _list_setting(name,default=()):
  raw_env=os.environ.get(name,'').strip()
