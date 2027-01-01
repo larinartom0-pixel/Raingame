@@ -1,0 +1,50 @@
+# Bug & Security Audit Report — WebRTC P2P & Storage Server (`app.py`, v2.1.0)
+
+- **Component:** Flask signaling & file storage server (`app.py`)
+- **Target environment:** PythonAnywhere (free tier: 512 MB disk quota, ~3.1 MB currently used in `game_data`, limited daily CPU seconds)
+- **Observed client usage:**
+  - `Rain World: Web Survival` uses only P2P room and signaling routes (`/api/status`, `/api/rooms`, `join`, `leave`, `heartbeat`, `signal/send`, `signal/poll`) and does not use `/api/files/*`.
+  - `/api/files/*` is currently used only by `strike-tactics` and `grindhouse-5d9cc961-3068-450c-80a3-30e8823c8ad3`.
+- **Positive note:** The WebRTC P2P architecture keeps gameplay traffic off the server, and `FILE_RE` + `os.path.realpath` checks properly mitigate path-traversal attacks.
+
+---
+
+### BUG-01 [CRITICAL]: Arbitrary `gameId` and unbounded disk usage on `/api/files/*`
+- **Location:** `gid_of()`, `write_file()`, `del_file()`, `single_file()`
+- **Description:** File endpoints accept any sanitized `gameId` slug without an allowlist, authentication, or global disk limit across `DATA_ROOT`. Because the limit (`100 files × 512 KB = 50 MB`) applies per `gameId`, arbitrary requests with fake `gameId` values can exhaust the 512 MB disk quota. Any external caller can also overwrite or delete existing files.
+- **Recommendation:** Restrict `/api/files/*` to known `gameId` values (`strike-tactics`, `grindhouse-5d9cc961-3068-450c-80a3-30e8823c8ad3`), enforce a global disk cap across `DATA_ROOT` (e.g. 50 MB), and optionally support a `STORAGE_TOKEN` env var (disabled by default to preserve compatibility with existing clients).
+
+### BUG-02 [HIGH]: `POST /api/rooms` overwrites active rooms and lacks room count limits
+- **Location:** `handle_rooms()` (`POST`)
+- **Description:** Creating a room with an existing `id` unconditionally replaces `rooms[k]`, dropping active players from that room. There is also no upper bound on total rooms or per-game rooms, and no size cap on metadata/name fields.
+- **Recommendation:** Return `409 Conflict` (`ROOM_EXISTS`) when attempting to reuse an active room ID (generating a unique ID when omitted), add configurable caps (e.g. total/per-game rooms and configurable room `gameId` allowlist defaulting to open so existing P2P games keep working), and cap string/metadata sizes.
+
+### BUG-03 [HIGH]: Unvalidated `signal/send` permits RAM exhaustion and signal spoofing
+- **Location:** `send_sig()`
+- **Description:** The endpoint does not verify whether the target room exists, whether `senderId` is a member of the room, how large `payload` is, or how many signals are already queued for a peer. Repeated large payloads can exhaust worker memory.
+- **Recommendation:** Verify room existence (`404`) and sender membership (`403`), enforce a serialized payload size cap (e.g. `<= 16 KB`), and limit queued signals per peer (e.g. `<= 50`) and globally.
+
+### BUG-04 [MEDIUM]: Missing thread-safety lock on `rooms` and `signals`
+- **Location:** `cleanup()`, `handle_rooms()`, `join_room()`, `leave_room()`, `heartbeat()`, `send_sig()`, `poll_sig()`, `home()`, `status()`
+- **Description:** `lock` only guards filesystem operations; shared in-memory dictionaries `rooms` and `signals` are read and mutated without synchronization.
+- **Recommendation:** Guard all accesses and mutations of `rooms` and `signals` (including `cleanup()`) with `lock`.
+
+### BUG-05 [MEDIUM]: `cleanup()` executes on every request
+- **Location:** `cleanup()` call sites (`/`, `/api/status`, `/api/rooms`, `/join`)
+- **Description:** Full iteration over all rooms and signals occurs on every request, creating unnecessary CPU load under polling traffic on PythonAnywhere free tier.
+- **Recommendation:** Throttle `cleanup()` using a `last_cleanup` timestamp so it runs at most once every 5–10 seconds.
+
+### BUG-06 [MEDIUM]: Unhandled `ValueError` / `TypeError` on `int()` parsing
+- **Location:** `handle_rooms()` (`cycleDurationSeconds`, `maxPlayers`), `write_file()` (`maxItems`)
+- **Description:** Non-numeric client inputs raise unhandled exceptions and return HTTP `500`.
+- **Recommendation:** Replace direct `int()` calls with a safe clamping helper (`safe_int(value, default, min_val, max_val)`).
+
+### BUG-07 [LOW]: Missing per-IP rate limiting on mutating endpoints
+- **Location:** `POST /api/rooms`, `join_room()`, `send_sig()`, `write_file()`, `del_file()`, `single_file()` (`DELETE`)
+- **Description:** Repeated requests from a single IP can exhaust CPU quota, spam room creation, or flood signaling/file routes.
+- **Recommendation:** Add lightweight in-memory per-IP rate limiting with periodic pruning (reading the first IP from `X-Forwarded-For` when behind a proxy, falling back to `request.remote_addr`).
+
+### BUG-08 [LOW]: Cross-game information disclosure and `debug=True`
+- **Location:** `home()` (`active_games`), `handle_rooms()` (`?all=1` / `gameId=*`), `__main__` (`debug=True`)
+- **Description:** The root endpoint lists all active `gameId` names, `?all=1` / `gameId=*` exposes rooms across all games, and `app.run()` enables `debug=True` when launched directly.
+- **Recommendation:** Remove `active_games` from `/` and disable `?all=1` / `gameId=*` (or gate behind an admin token), set `debug=False`, and optionally support a configurable `ALLOWED_ORIGINS` env var for CORS (defaulting to `*` for backward compatibility).
