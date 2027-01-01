@@ -1,4 +1,4 @@
-export const PYTHONANYWHERE_FLASK_CODE = `"""
+"""
 UNIVERSAL MULTI-GAME WebRTC P2P & STORAGE SERVER (v2.2.0) | https://larinarten.pythonanywhere.com
 [AI CLIENT SPEC — DO NOT MODIFY SERVER]
 - Send ?gameId=<slug> on GET/POST/DELETE and "gameId":"<slug>" in POST JSON (isolated per game).
@@ -212,7 +212,7 @@ Each gameId has its own isolated directory. Internal server files (config and in
 
 ### Rules & Limits
 - Allowed extensions: .json and .txt ONLY (case-insensitive).
-- Allowed filename regex: ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}\\.(json|txt)$ (no slashes, no "..", must start with alphanumeric).
+- Allowed filename regex: ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}\.(json|txt)$ (no slashes, no "..", must start with alphanumeric).
 - Max file size: 512 KB (UTF-8 encoded).
 - Max files per gameId: 100.
 - Max total storage across all games: 50 MB.
@@ -426,7 +426,7 @@ MAX_SIGNALS_GLOBAL=2000
 MAX_RATE_KEYS=2000
 CLEANUP_INTERVAL=5.0
 
-FILE_RE=re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}\\.(json|txt)$',re.I)
+FILE_RE=re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}\.(json|txt)$',re.I)
 ROOM_ID_RE=re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$')
 
 rooms,signals,rate_buckets={},{},{}
@@ -796,7 +796,7 @@ def write_file():
    pc=content if isinstance(content,str)else json.dumps(content,ensure_ascii=False)
    if mode=='append'and exists:
     with open(fp,'r',encoding='utf-8')as f:prev=f.read()
-    txt=prev+(''if(not prev or prev.endswith('\\n')or pc.startswith('\\n'))else'\\n')+pc
+    txt=prev+(''if(not prev or prev.endswith('\n')or pc.startswith('\n'))else'\n')+pc
    else:txt=pc
   enc=txt.encode('utf-8')
   if len(enc)>MAX_BYTES:return err("File >512KB","FILE_TOO_LARGE",413)
@@ -857,4 +857,3 @@ def single_file(file_name):
 
 if __name__=='__main__':
  app.run(host='0.0.0.0',port=5000,debug=False)
-`;
